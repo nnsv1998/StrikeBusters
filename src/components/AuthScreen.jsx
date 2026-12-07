@@ -87,7 +87,7 @@ export default function AuthScreen({ onAuthenticated }) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-center px-4 py-8 relative overflow-hidden">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-center px-4 pb-8 pt-[max(2rem,env(safe-area-inset-top))] relative overflow-hidden">
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.18),_transparent_55%)]" />
 
       <div className="max-w-md w-full mx-auto relative z-10">

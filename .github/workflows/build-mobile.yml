@@ -38,7 +38,7 @@ jobs:
 
       - name: Build web app & sync Android Capacitor
         env:
-          VITE_API_URL: ${{ github.event.inputs.api_url || 'https://lbs-convicted-james-meets.trycloudflare.com' }}
+          VITE_API_URL: ${{ github.event.inputs.api_url || 'https://bool-defined-bloggers-donations.trycloudflare.com' }}
         run: |
           npm run build
           npx cap sync android
@@ -73,7 +73,7 @@ jobs:
 
       - name: Build web app & sync iOS Capacitor
         env:
-          VITE_API_URL: ${{ github.event.inputs.api_url || 'https://lbs-convicted-james-meets.trycloudflare.com' }}
+          VITE_API_URL: ${{ github.event.inputs.api_url || 'https://bool-defined-bloggers-donations.trycloudflare.com' }}
         run: |
           npm run build
           npx cap sync ios
