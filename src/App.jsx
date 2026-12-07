@@ -8,7 +8,9 @@ import {
   Users,
   Wifi,
   WifiOff,
-  Menu,
+  Compass,
+  Grid2x2,
+  X,
 } from 'lucide-react';
 import { apiRequest, getToken, setToken } from './lib/api.js';
 import { createTeamSocket } from './lib/ws.js';
@@ -20,20 +22,49 @@ import StatsHub from './components/StatsHub.jsx';
 import PlanningHub from './components/PlanningHub.jsx';
 import DiscussionsHub from './components/DiscussionsHub.jsx';
 import SquadProfile from './components/SquadProfile.jsx';
+import PitchFieldPage from './components/PitchFieldPage.jsx';
 
-const NAV_ITEMS = [
-  { id: 'overview', label: 'Overview', short: 'Home', icon: LayoutDashboard },
-  { id: 'money', label: 'Money & Splits', short: 'Money', icon: IndianRupee },
-  { id: 'stats', label: 'Cricket Stats', short: 'Stats', icon: Trophy },
-  { id: 'planning', label: 'Match Planning', short: 'Plan', icon: Calendar },
-  { id: 'discussions', label: 'Discussions', short: 'Chat', icon: MessageSquare },
-  { id: 'squad', label: 'Squad & Profile', short: 'Squad', icon: Users },
+const SIDEBAR_GROUPS = [
+  {
+    title: 'Club Hub',
+    items: [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }],
+  },
+  {
+    title: 'Match & Prep',
+    items: [
+      { id: 'field', label: 'Pitch & Field', icon: Compass },
+      { id: 'planning', label: 'Match Planning', icon: Calendar },
+      { id: 'stats', label: 'Cricket Stats', icon: Trophy },
+    ],
+  },
+  {
+    title: 'Money & Squad',
+    items: [
+      { id: 'money', label: 'Money & Splits', icon: IndianRupee },
+      { id: 'discussions', label: 'Discussions', icon: MessageSquare },
+      { id: 'squad', label: 'Squad & Profile', icon: Users },
+    ],
+  },
+];
+
+const MOBILE_PRIMARY = [
+  { id: 'overview', label: 'Home', icon: LayoutDashboard },
+  { id: 'field', label: 'Field', icon: Compass },
+  { id: 'money', label: 'Money', icon: IndianRupee },
+  { id: 'stats', label: 'Stats', icon: Trophy },
+];
+
+const MOBILE_MORE = [
+  { id: 'planning', label: 'Match Planning, XI & Polls', icon: Calendar },
+  { id: 'discussions', label: 'Live Discussions', icon: MessageSquare },
+  { id: 'squad', label: 'Squad, Invites & Profile', icon: Users },
 ];
 
 export default function App() {
   const [token, setAuthToken] = useState(() => getToken());
   const [booting, setBooting] = useState(Boolean(getToken()));
   const [activeTab, setActiveTab] = useState('overview');
+  const [moreOpen, setMoreOpen] = useState(false);
   const [wsStatus, setWsStatus] = useState('connecting');
 
   const [user, setUser] = useState(null);
@@ -43,17 +74,19 @@ export default function App() {
   const [money, setMoney] = useState(null);
   const [stats, setStats] = useState(null);
   const [planning, setPlanning] = useState(null);
+  const [fieldData, setFieldData] = useState(null);
   const [messages, setMessages] = useState([]);
 
   const fetchAllData = useCallback(async (tok) => {
     const t = tok || getToken();
     if (!t) return;
-    const [meRes, teamRes, moneyRes, statsRes, planRes, msgRes] = await Promise.all([
+    const [meRes, teamRes, moneyRes, statsRes, planRes, fieldRes, msgRes] = await Promise.all([
       apiRequest('/api/auth/me', { token: t }),
       apiRequest('/api/team', { token: t }),
       apiRequest('/api/money', { token: t }),
       apiRequest('/api/stats', { token: t }),
       apiRequest('/api/planning', { token: t }),
+      apiRequest('/api/field', { token: t }),
       apiRequest('/api/planning/messages', { token: t }),
     ]);
 
@@ -64,6 +97,7 @@ export default function App() {
     setMoney(moneyRes);
     setStats(statsRes);
     setPlanning(planRes);
+    setFieldData(fieldRes);
     setMessages(msgRes.messages || []);
   }, []);
 
@@ -82,16 +116,14 @@ export default function App() {
     setPlanning(res);
   }, []);
 
+  const refreshField = useCallback(async () => {
+    const res = await apiRequest('/api/field');
+    setFieldData(res);
+  }, []);
+
   const refreshMessages = useCallback(async () => {
     const res = await apiRequest('/api/planning/messages');
     setMessages(res.messages || []);
-  }, []);
-
-  const refreshTeam = useCallback(async () => {
-    const res = await apiRequest('/api/team');
-    setTeam(res.team);
-    setMembers(res.members || []);
-    setOnlineUserIds(res.online_user_ids || []);
   }, []);
 
   useEffect(() => {
@@ -147,6 +179,9 @@ export default function App() {
           case 'planning_updated':
             refreshPlanning().catch(() => {});
             break;
+          case 'field_updated':
+            refreshField().catch(() => {});
+            break;
           case 'squad_updated':
           case 'team_updated':
             fetchAllData(token).catch(() => {});
@@ -157,7 +192,16 @@ export default function App() {
       },
     });
     return disconnect;
-  }, [token, user, fetchAllData, refreshMoney, refreshStats, refreshPlanning, refreshMessages]);
+  }, [
+    token,
+    user,
+    fetchAllData,
+    refreshMoney,
+    refreshStats,
+    refreshPlanning,
+    refreshField,
+    refreshMessages,
+  ]);
 
   function handleAuthenticated({ token: newToken, user: newUser, team: newTeam }) {
     setToken(newToken);
@@ -172,6 +216,11 @@ export default function App() {
     setAuthToken('');
     setUser(null);
     setTeam(null);
+  }
+
+  function navigateTo(tabId) {
+    setActiveTab(tabId);
+    setMoreOpen(false);
   }
 
   async function handleQuickRsvp(planId, status) {
@@ -199,11 +248,13 @@ export default function App() {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;
   }
 
+  const isMoreActive = MOBILE_MORE.some((item) => item.id === activeTab);
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col md:flex-row">
-      {/* Desktop Sidebar */}
+      {/* Desktop Grouped Sidebar */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-slate-900/95 border-r border-slate-800 p-4 justify-between">
-        <div className="space-y-6">
+        <div className="space-y-5 overflow-y-auto pr-1">
           <div className="flex items-center gap-3 px-2">
             <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
               <Trophy className="w-5 h-5" />
@@ -226,32 +277,39 @@ export default function App() {
             </div>
           </div>
 
-          <nav className="space-y-1">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
-                    active
-                      ? 'bg-emerald-500 text-slate-950 font-semibold shadow-lg shadow-emerald-950/40'
-                      : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
+          <nav className="space-y-4">
+            {SIDEBAR_GROUPS.map((group) => (
+              <div key={group.title} className="space-y-1">
+                <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  {group.title}
+                </div>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => navigateTo(item.id)}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition cursor-pointer ${
+                        active
+                          ? 'bg-emerald-500 text-slate-950 font-semibold shadow-lg shadow-emerald-950/40'
+                          : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </nav>
         </div>
 
         <button
           type="button"
-          onClick={() => setActiveTab('squad')}
+          onClick={() => navigateTo('squad')}
           className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-slate-700 text-left transition cursor-pointer"
         >
           <div
@@ -290,7 +348,7 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => setActiveTab('squad')}
+          onClick={() => navigateTo('squad')}
           className="flex items-center gap-2 bg-slate-800/80 border border-slate-700 rounded-full pl-1.5 pr-2.5 py-1 text-xs text-white"
         >
           <span
@@ -315,28 +373,28 @@ export default function App() {
               money={money}
               stats={stats}
               planning={planning}
+              fieldData={fieldData}
               messages={messages}
-              onNavigate={setActiveTab}
+              onNavigate={navigateTo}
               onRsvp={handleQuickRsvp}
             />
           )}
 
-          {activeTab === 'money' && (
-            <MoneyHub
+          {activeTab === 'field' && (
+            <PitchFieldPage
               user={user}
               members={members}
-              money={money}
-              onRefresh={refreshMoney}
+              fieldData={fieldData}
+              onRefresh={refreshField}
             />
           )}
 
+          {activeTab === 'money' && (
+            <MoneyHub user={user} members={members} money={money} onRefresh={refreshMoney} />
+          )}
+
           {activeTab === 'stats' && (
-            <StatsHub
-              user={user}
-              members={members}
-              stats={stats}
-              onRefresh={refreshStats}
-            />
+            <StatsHub user={user} members={members} stats={stats} onRefresh={refreshStats} />
           )}
 
           {activeTab === 'planning' && (
@@ -370,25 +428,76 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Bottom Nav */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 backdrop-blur border-t border-slate-800 grid grid-cols-6 px-1 pt-1.5 pb-safe">
-        {NAV_ITEMS.map((item) => {
+      {/* Mobile More Drawer */}
+      {moreOpen && (
+        <div className="md:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end">
+          <div className="w-full bg-slate-900 border-t border-slate-700 rounded-t-2xl p-4 pb-safe space-y-2">
+            <div className="flex items-center justify-between px-1 pb-2 border-b border-slate-800">
+              <span className="text-sm font-bold text-white">Club Menu</span>
+              <button
+                type="button"
+                onClick={() => setMoreOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {MOBILE_MORE.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateTo(item.id)}
+                  className={`w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-medium ${
+                    active
+                      ? 'bg-emerald-500 text-slate-950 font-semibold'
+                      : 'bg-slate-950/70 border border-slate-800 text-slate-200'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Clean 5-Slot Mobile Bottom Nav */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 backdrop-blur border-t border-slate-800 grid grid-cols-5 px-1 pt-1.5 pb-safe">
+        {MOBILE_PRIMARY.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => navigateTo(item.id)}
               className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-medium transition ${
                 active ? 'text-emerald-400' : 'text-slate-400'
               }`}
             >
               <Icon className={`w-5 h-5 mb-0.5 ${active ? 'text-emerald-400' : 'text-slate-400'}`} />
-              <span>{item.short}</span>
+              <span>{item.label}</span>
             </button>
           );
         })}
+        <button
+          type="button"
+          onClick={() => setMoreOpen(true)}
+          className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-medium transition ${
+            isMoreActive || moreOpen ? 'text-emerald-400' : 'text-slate-400'
+          }`}
+        >
+          <Grid2x2
+            className={`w-5 h-5 mb-0.5 ${
+              isMoreActive || moreOpen ? 'text-emerald-400' : 'text-slate-400'
+            }`}
+          />
+          <span>More</span>
+        </button>
       </nav>
     </div>
   );

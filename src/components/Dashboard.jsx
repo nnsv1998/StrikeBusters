@@ -10,6 +10,7 @@ import {
   MapPin,
   Users,
   Pin,
+  Compass,
 } from 'lucide-react';
 import { formatINR, formatSignedINR, formatDateTime, timeAgo } from '../lib/format.js';
 
@@ -21,6 +22,7 @@ export default function Dashboard({
   money,
   stats,
   planning,
+  fieldData,
   messages,
   onNavigate,
   onRsvp,
@@ -37,6 +39,7 @@ export default function Dashboard({
   const topBatter = [...(stats?.leaderboard || [])].sort((a, b) => b.runs - a.runs)[0];
   const topBowler = [...(stats?.leaderboard || [])].sort((a, b) => b.wickets - a.wickets)[0];
   const latestMatch = stats?.matches?.[0];
+  const activeField = fieldData?.setups?.find((s) => s.is_active) || fieldData?.setups?.[0];
   const pinnedMessages = (messages || []).filter((m) => m.is_pinned).slice(0, 2);
 
   function copyInvite() {
@@ -47,7 +50,7 @@ export default function Dashboard({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Hero Banner */}
       <div className="rounded-2xl bg-gradient-to-br from-emerald-950/90 via-slate-900 to-slate-900 border border-emerald-500/25 p-5 sm:p-6 shadow-xl">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -57,9 +60,7 @@ export default function Dashboard({
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 {onlineUserIds.length} online now
               </span>
-              <span className="text-xs text-slate-400">
-                {members.length} squad members
-              </span>
+              <span className="text-xs text-slate-400">{members.length} squad members</span>
             </div>
             <h2 className="text-xl sm:text-2xl font-bold text-white">{team?.name}</h2>
             {team?.home_ground && (
@@ -88,98 +89,101 @@ export default function Dashboard({
         </div>
       </div>
 
-      {/* KPI Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {/* Money KPI */}
-        <button
-          type="button"
-          onClick={() => onNavigate('money')}
-          className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
-            <span>Your Net Balance</span>
-            <IndianRupee className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div
-            className={`text-2xl font-bold ${
-              myBalance > 0
-                ? 'text-emerald-400'
-                : myBalance < 0
-                ? 'text-rose-400'
-                : 'text-slate-200'
-            }`}
+      {/* Section 1: Club Snapshot KPIs */}
+      <section className="space-y-2.5">
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
+          Club Snapshot
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <button
+            type="button"
+            onClick={() => onNavigate('money')}
+            className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
           >
-            {formatSignedINR(myBalance)}
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            {myBalance > 0
-              ? 'Teammates owe you'
-              : myBalance < 0
-              ? 'Tap to settle via UPI'
-              : 'All settled up!'}
-          </p>
-        </button>
+            <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+              <span>Your Net Balance</span>
+              <IndianRupee className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div
+              className={`text-2xl font-bold ${
+                myBalance > 0
+                  ? 'text-emerald-400'
+                  : myBalance < 0
+                  ? 'text-rose-400'
+                  : 'text-slate-200'
+              }`}
+            >
+              {formatSignedINR(myBalance)}
+            </div>
+            <p className="text-xs text-slate-400 mt-1">
+              {myBalance > 0
+                ? 'Teammates owe you'
+                : myBalance < 0
+                ? 'Tap to settle via UPI'
+                : 'All settled up!'}
+            </p>
+          </button>
 
-        {/* Next Match KPI */}
-        <button
-          type="button"
-          onClick={() => onNavigate('planning')}
-          className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
-            <span>Next Match Squad</span>
-            <Calendar className="w-4 h-4 text-sky-400" />
-          </div>
-          <div className="text-2xl font-bold text-white">
-            {nextPlan ? `${inCount} Confirmed` : 'No Plan Yet'}
-          </div>
-          <p className="text-xs text-slate-400 mt-1 truncate">
-            {nextPlan ? nextPlan.title : 'Tap to schedule a match'}
-          </p>
-        </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('planning')}
+            className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+              <span>Next Match Squad</span>
+              <Calendar className="w-4 h-4 text-sky-400" />
+            </div>
+            <div className="text-2xl font-bold text-white">
+              {nextPlan ? `${inCount} Confirmed` : 'No Plan Yet'}
+            </div>
+            <p className="text-xs text-slate-400 mt-1 truncate">
+              {nextPlan ? nextPlan.title : 'Tap to schedule a match'}
+            </p>
+          </button>
 
-        {/* Team Record KPI */}
-        <button
-          type="button"
-          onClick={() => onNavigate('stats')}
-          className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
-            <span>Season Record</span>
-            <Trophy className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="text-2xl font-bold text-white">
-            {stats?.team_record?.won || 0}W - {stats?.team_record?.lost || 0}L
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            {stats?.team_record?.win_pct || 0}% win rate ({stats?.team_record?.played || 0} matches)
-          </p>
-        </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('stats')}
+            className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+              <span>Season Record</span>
+              <Trophy className="w-4 h-4 text-amber-400" />
+            </div>
+            <div className="text-2xl font-bold text-white">
+              {stats?.team_record?.won || 0}W - {stats?.team_record?.lost || 0}L
+            </div>
+            <p className="text-xs text-slate-400 mt-1">
+              {stats?.team_record?.win_pct || 0}% win rate ({stats?.team_record?.played || 0}{' '}
+              matches)
+            </p>
+          </button>
 
-        {/* Total Club Spend KPI */}
-        <button
-          type="button"
-          onClick={() => onNavigate('money')}
-          className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
-            <span>Total Club Expenses</span>
-            <Users className="w-4 h-4 text-violet-400" />
-          </div>
-          <div className="text-2xl font-bold text-white">
-            {formatINR(money?.summary?.total_spend_paise || 0)}
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            {money?.expenses?.length || 0} shared expenses logged
-          </p>
-        </button>
-      </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('field')}
+            className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+              <span>Active Field Setup</span>
+              <Compass className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div className="text-base font-bold text-white truncate">
+              {activeField ? activeField.name : 'Not Set'}
+            </div>
+            <p className="text-xs text-slate-400 mt-1 truncate">
+              {activeField
+                ? `${activeField.phase} · ${activeField.pitch_condition}`
+                : 'Captain sets pitch & field'}
+            </p>
+          </button>
+        </div>
+      </section>
 
-      {/* Main Two-Column Section */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {/* Next Match Quick RSVP */}
-        <div className="lg:col-span-2 rounded-2xl bg-slate-900/90 border border-slate-800 p-5">
-          <div className="flex items-center justify-between mb-3">
+      {/* Section 2: Matchday Readiness & Team Pulse */}
+      <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2 rounded-2xl bg-slate-900/90 border border-slate-800 p-5 space-y-4">
+          <div className="flex items-center justify-between">
             <h3 className="font-semibold text-white flex items-center gap-2">
               <Calendar className="w-4 h-4 text-emerald-400" />
               Upcoming Match &amp; Quick RSVP
@@ -227,9 +231,21 @@ export default function Dashboard({
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   <span className="text-xs text-slate-400 mr-1">Your status:</span>
                   {[
-                    { id: 'in', label: 'IN', active: 'bg-emerald-500 text-slate-950 border-emerald-400' },
-                    { id: 'maybe', label: 'MAYBE', active: 'bg-amber-400 text-slate-950 border-amber-300' },
-                    { id: 'out', label: 'OUT', active: 'bg-rose-500 text-white border-rose-400' },
+                    {
+                      id: 'in',
+                      label: 'IN',
+                      active: 'bg-emerald-500 text-slate-950 border-emerald-400',
+                    },
+                    {
+                      id: 'maybe',
+                      label: 'MAYBE',
+                      active: 'bg-amber-400 text-slate-950 border-amber-300',
+                    },
+                    {
+                      id: 'out',
+                      label: 'OUT',
+                      active: 'bg-rose-500 text-white border-rose-400',
+                    },
                   ].map((opt) => (
                     <button
                       key={opt.id}
@@ -292,7 +308,9 @@ export default function Dashboard({
               {topBatter && (
                 <div className="flex items-center justify-between bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
                   <div>
-                    <span className="text-[11px] text-amber-400 font-medium">Orange Cap (Runs)</span>
+                    <span className="text-[11px] text-amber-400 font-medium">
+                      Orange Cap (Runs)
+                    </span>
                     <div className="text-sm font-semibold text-white">{topBatter.name}</div>
                   </div>
                   <div className="text-right">
@@ -304,7 +322,9 @@ export default function Dashboard({
               {topBowler && (
                 <div className="flex items-center justify-between bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
                   <div>
-                    <span className="text-[11px] text-violet-400 font-medium">Purple Cap (Wickets)</span>
+                    <span className="text-[11px] text-violet-400 font-medium">
+                      Purple Cap (Wickets)
+                    </span>
                     <div className="text-sm font-semibold text-white">{topBowler.name}</div>
                   </div>
                   <div className="text-right">
@@ -352,7 +372,7 @@ export default function Dashboard({
             </div>
           </div>
         </div>
-      </div>
+      </section>
     </div>
   );
 }

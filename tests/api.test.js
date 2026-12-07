@@ -263,7 +263,44 @@ test('end-to-end club creation, invite join, money split, stats, planning & WebS
   });
   assert.equal(voteRes.status, 200);
 
-  // 8. Post a discussion message and verify WebSocket delivery
+  // 8. Pitch & Field setup — Captain can set field, non-captain player gets 403
+  const forbiddenField = await api('/api/field', {
+    method: 'POST',
+    token: playerToken,
+    body: {
+      name: 'Player Unauthorized Field',
+      positions: [{ id: 'f1', role: 'fielder', label: 'Slip', x: 43, y: 28 }],
+    },
+  });
+  assert.equal(forbiddenField.status, 403);
+
+  const captainField = await api('/api/field', {
+    method: 'POST',
+    token: captainToken,
+    body: {
+      name: 'Captain Powerplay Trap',
+      phase: 'Powerplay (1-6)',
+      bowler_type: 'Right-Arm Fast',
+      batter_hand: 'RHB',
+      pitch_condition: 'Green / Seam Movement',
+      pitch_target_x: 45,
+      pitch_target_y: 42,
+      pitch_notes: 'Hit top of off',
+      positions: [
+        { id: 'wk', role: 'wk', label: 'Keeper', x: 50, y: 27, fixed: true },
+        { id: 'bwl', role: 'bowler', label: 'Bowler', x: 50, y: 69, fixed: true },
+        { id: 'f1', role: 'fielder', label: '1st Slip', x: 43, y: 28, player_id: playerId },
+      ],
+      is_active: true,
+    },
+  });
+  assert.equal(captainField.status, 201);
+
+  const getField = await api('/api/field', { token: playerToken });
+  assert.equal(getField.status, 200);
+  assert.equal(getField.data.setups[0].name, 'Captain Powerplay Trap');
+
+  // 9. Post a discussion message and verify WebSocket delivery
   const chatRes = await api('/api/planning/messages', {
     method: 'POST',
     token: captainToken,

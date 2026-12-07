@@ -10,6 +10,7 @@ import teamRoutes from './routes/team.js';
 import moneyRoutes from './routes/money.js';
 import statsRoutes from './routes/stats.js';
 import planningRoutes from './routes/planning.js';
+import fieldRoutes from './routes/field.js';
 
 export function createApp({ dbPath } = {}) {
   initDb(dbPath);
@@ -41,6 +42,7 @@ export function createApp({ dbPath } = {}) {
   app.use('/api/money', moneyRoutes);
   app.use('/api/stats', statsRoutes);
   app.use('/api/planning', planningRoutes);
+  app.use('/api/field', fieldRoutes);
 
   // Serve built frontend in production (or when dist/ exists)
   const distDir = path.resolve(process.cwd(), 'dist');

@@ -30,6 +30,7 @@ export function initDb(customPath) {
 
   if (process.env.SEED_DEMO !== 'false') {
     seedInitialData(db);
+    ensureSeededFieldSetups(db);
   }
 
   return db;
@@ -220,6 +221,23 @@ function createSchema(db) {
       title TEXT NOT NULL,
       category TEXT NOT NULL DEFAULT 'strategy',
       content TEXT NOT NULL,
+      updated_by TEXT NOT NULL REFERENCES users(id),
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS field_setups (
+      id TEXT PRIMARY KEY,
+      team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      phase TEXT NOT NULL DEFAULT 'Powerplay (1-6)',
+      bowler_type TEXT NOT NULL DEFAULT 'Right-Arm Fast',
+      batter_hand TEXT NOT NULL DEFAULT 'RHB',
+      pitch_condition TEXT NOT NULL DEFAULT 'Turf / Balanced',
+      pitch_target_x REAL NOT NULL DEFAULT 50,
+      pitch_target_y REAL NOT NULL DEFAULT 36,
+      pitch_notes TEXT NOT NULL DEFAULT '',
+      positions_json TEXT NOT NULL DEFAULT '[]',
+      is_active INTEGER NOT NULL DEFAULT 0,
       updated_by TEXT NOT NULL REFERENCES users(id),
       updated_at TEXT NOT NULL
     );
@@ -651,6 +669,86 @@ function seedInitialData(db) {
     'finance',
     'Players who confirm IN and drop out within 12 hours of match time still split the turf booking fee unless a replacement joins.',
     'usr_rohit',
+    now
+  );
+}
+
+function ensureSeededFieldSetups(db) {
+  const team = db.prepare('SELECT id FROM teams WHERE id = ?').get('team_strikebusters');
+  if (!team) return;
+  const existingField = db
+    .prepare('SELECT id FROM field_setups WHERE team_id = ? LIMIT 1')
+    .get(team.id);
+  if (existingField) return;
+
+  const now = new Date().toISOString();
+  const insertField = db.prepare(`
+    INSERT INTO field_setups (
+      id, team_id, name, phase, bowler_type, batter_hand, pitch_condition,
+      pitch_target_x, pitch_target_y, pitch_notes, positions_json, is_active, updated_by, updated_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const powerplayPositions = [
+    { id: 'wk', role: 'wk', label: 'Keeper', x: 50, y: 27, player_id: 'usr_kabir', fixed: true },
+    { id: 'bwl', role: 'bowler', label: 'Bowler', x: 50, y: 69, player_id: 'usr_vikram', fixed: true },
+    { id: 'f1', role: 'fielder', label: '1st Slip', x: 43, y: 28, player_id: 'usr_rohit' },
+    { id: 'f2', role: 'fielder', label: 'Gully', x: 35, y: 33, player_id: 'usr_dev' },
+    { id: 'f3', role: 'fielder', label: 'Backward Point', x: 27, y: 41, player_id: 'usr_arjun' },
+    { id: 'f4', role: 'fielder', label: 'Cover', x: 28, y: 55, player_id: 'usr_siddharth' },
+    { id: 'f5', role: 'fielder', label: 'Mid-off', x: 39, y: 67, player_id: null },
+    { id: 'f6', role: 'fielder', label: 'Mid-on', x: 61, y: 67, player_id: null },
+    { id: 'f7', role: 'fielder', label: 'Mid-wicket', x: 70, y: 55, player_id: null },
+    { id: 'f8', role: 'fielder', label: 'Third Man', x: 24, y: 18, player_id: null },
+    { id: 'f9', role: 'fielder', label: 'Fine Leg', x: 74, y: 18, player_id: null },
+  ];
+
+  const deathPositions = [
+    { id: 'wk', role: 'wk', label: 'Keeper', x: 50, y: 27, player_id: 'usr_kabir', fixed: true },
+    { id: 'bwl', role: 'bowler', label: 'Bowler', x: 50, y: 69, player_id: 'usr_vikram', fixed: true },
+    { id: 'f1', role: 'fielder', label: 'Third Man', x: 22, y: 16, player_id: 'usr_siddharth' },
+    { id: 'f2', role: 'fielder', label: 'Deep Point', x: 12, y: 42, player_id: 'usr_dev' },
+    { id: 'f3', role: 'fielder', label: 'Extra Cover', x: 32, y: 56, player_id: 'usr_arjun' },
+    { id: 'f4', role: 'fielder', label: 'Long-off', x: 31, y: 84, player_id: 'usr_rohit' },
+    { id: 'f5', role: 'fielder', label: 'Long-on', x: 69, y: 84, player_id: null },
+    { id: 'f6', role: 'fielder', label: 'Deep Mid-wicket', x: 86, y: 61, player_id: null },
+    { id: 'f7', role: 'fielder', label: 'Deep Square Leg', x: 88, y: 41, player_id: null },
+    { id: 'f8', role: 'fielder', label: 'Short Fine Leg', x: 65, y: 28, player_id: null },
+    { id: 'f9', role: 'fielder', label: 'Short Mid-wicket', x: 66, y: 54, player_id: null },
+  ];
+
+  insertField.run(
+    'field_pp',
+    team.id,
+    'Powerplay Attack (2 Outside)',
+    'Powerplay (1-6)',
+    'Right-Arm Fast',
+    'RHB',
+    'Turf / Good Bounce',
+    46,
+    42,
+    'Hit top of off-stump on a 5-6m length. Keep slip & gully catching for first 3 overs.',
+    JSON.stringify(powerplayPositions),
+    1,
+    'usr_arjun',
+    now
+  );
+
+  insertField.run(
+    'field_death',
+    team.id,
+    'Death Overs Wide Yorkers',
+    'Death Overs (16-20)',
+    'Right-Arm Fast',
+    'RHB',
+    'Turf / Good Bounce',
+    38,
+    24,
+    'Bowl wide outside off-stump yorkers. Protect straight boundaries + deep mid-wicket.',
+    JSON.stringify(deathPositions),
+    0,
+    'usr_arjun',
     now
   );
 }
