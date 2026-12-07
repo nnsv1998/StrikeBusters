@@ -126,6 +126,99 @@ function detectFieldLabel(x, y, batterHand) {
   }
 }
 
+function analyzePitchPoint({ x, y, pitchCondition, bowlerType, batterHand }) {
+  // Top of pitch box (y=12%) is batting stumps (0m); bottom (y=92%) is ~13.5m down pitch
+  const clampedY = Math.min(94, Math.max(10, Number(y) || 42));
+  const clampedX = Math.min(92, Math.max(8, Number(x) || 50));
+  const distanceMeters = Number((((clampedY - 10) / 84) * 13.5 + 0.3).toFixed(1));
+
+  let lengthLabel = 'Good Length';
+  let lengthTone = 'emerald';
+  if (distanceMeters < 2.0) {
+    lengthLabel = 'Yorker';
+    lengthTone = 'sky';
+  } else if (distanceMeters < 4.0) {
+    lengthLabel = 'Full / Half-Volley';
+    lengthTone = 'cyan';
+  } else if (distanceMeters < 6.2) {
+    lengthLabel = 'Good Length';
+    lengthTone = 'emerald';
+  } else if (distanceMeters < 8.2) {
+    lengthLabel = 'Back of a Length';
+    lengthTone = 'amber';
+  } else if (distanceMeters < 11.5) {
+    lengthLabel = 'Short Pitch';
+    lengthTone = 'rose';
+  } else {
+    lengthLabel = 'Way Short / Bouncer';
+    lengthTone = 'rose';
+  }
+
+  // Line relative to batter orientation (RHB: left = off-side, right = leg-side)
+  const dxFromMiddle = batterHand === 'LHB' ? 50 - clampedX : clampedX - 50;
+  let lineLabel = 'Middle Stump';
+  let lineHitsStumps = false;
+  if (dxFromMiddle < -24) {
+    lineLabel = 'Wide Outside Off';
+  } else if (dxFromMiddle < -11) {
+    lineLabel = 'Off Channel (4th/5th)';
+  } else if (dxFromMiddle < -4) {
+    lineLabel = 'Off Stump';
+    lineHitsStumps = true;
+  } else if (dxFromMiddle <= 4) {
+    lineLabel = 'Middle Stump';
+    lineHitsStumps = true;
+  } else if (dxFromMiddle <= 11) {
+    lineLabel = 'Leg Stump';
+    lineHitsStumps = true;
+  } else {
+    lineLabel = 'Down Leg / Wide';
+  }
+
+  // Bounce & trajectory calculation for Side-Angle View onto stumps (stump height = 0.711m)
+  const isSpin = /spin|orthodox/i.test(bowlerType || '');
+  let bounceFactor = 1.0;
+  if (/Green/i.test(pitchCondition || '')) bounceFactor = 1.06;
+  else if (/Dry/i.test(pitchCondition || '')) bounceFactor = 0.84;
+  else if (/Flat/i.test(pitchCondition || '')) bounceFactor = 0.93;
+
+  const releaseDist = 18.5;
+  const releaseHeight = isSpin ? 1.98 : 2.08;
+  const preSpan = Math.max(3.5, releaseDist - distanceMeters);
+  const entrySlope = releaseHeight / preSpan;
+
+  // Pace rises sharper on good/short lengths; spin dips steeper and bounces softer
+  const speedScale = isSpin ? 0.52 : 0.78;
+  const gravityDrop = 0.0085 * distanceMeters * distanceMeters * (isSpin ? 1.25 : 0.75);
+  const rawHeight = distanceMeters * entrySlope * speedScale * bounceFactor - gravityDrop + 0.06;
+  const heightAtStumpsM = Number(Math.min(2.15, Math.max(0.05, rawHeight)).toFixed(2));
+
+  let stumpVerdict = 'Hitting Middle Stumps';
+  if (heightAtStumpsM <= 0.25) stumpVerdict = 'Crashing Base of Stumps';
+  else if (heightAtStumpsM <= 0.56) stumpVerdict = 'Hitting Middle Stumps';
+  else if (heightAtStumpsM <= 0.72) stumpVerdict = 'Clipping Top / Bails';
+  else if (heightAtStumpsM <= 0.96) stumpVerdict = 'Just Over Bails';
+  else if (heightAtStumpsM <= 1.32) stumpVerdict = 'Waist / Rib High';
+  else if (heightAtStumpsM <= 1.65) stumpVerdict = 'Chest / Shoulder High';
+  else stumpVerdict = 'Head-High Bouncer';
+
+  return {
+    x: clampedX,
+    y: clampedY,
+    distanceMeters,
+    lengthLabel,
+    lengthTone,
+    lineLabel,
+    lineHitsStumps,
+    heightAtStumpsM,
+    hittingStumps: heightAtStumpsM <= 0.72 && lineHitsStumps,
+    stumpVerdict,
+    isSpin,
+    releaseDist,
+    releaseHeight,
+  };
+}
+
 export default function PitchFieldPage({ user, members, fieldData, onRefresh }) {
   const setups = fieldData?.setups || [];
   const activeSetup = setups.find((s) => s.is_active) || setups[0] || null;
@@ -152,6 +245,7 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
   );
   const [selectedPosId, setSelectedPosId] = useState('f1');
   const [draggingId, setDraggingId] = useState(null);
+  const [hoverPitch, setHoverPitch] = useState(null);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState('');
@@ -237,12 +331,25 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
     setDraggingId(null);
   }
 
-  function handlePitchClick(e) {
-    if (!isCaptain || !pitchRef.current || !draft) return;
+  function pitchCoordsFromEvent(e) {
+    if (!pitchRef.current) return null;
     const rect = pitchRef.current.getBoundingClientRect();
     const px = Math.min(92, Math.max(8, Math.round(((e.clientX - rect.left) / rect.width) * 100)));
-    const py = Math.min(92, Math.max(8, Math.round(((e.clientY - rect.top) / rect.height) * 100)));
-    setDraft((prev) => ({ ...prev, pitch_target_x: px, pitch_target_y: py }));
+    const py = Math.min(94, Math.max(10, Math.round(((e.clientY - rect.top) / rect.height) * 100)));
+    return { x: px, y: py };
+  }
+
+  function handlePitchPointerMove(e) {
+    const coords = pitchCoordsFromEvent(e);
+    if (coords) setHoverPitch(coords);
+  }
+
+  function handlePitchClick(e) {
+    const coords = pitchCoordsFromEvent(e);
+    if (!coords) return;
+    setHoverPitch(coords);
+    if (!isCaptain || !draft) return;
+    setDraft((prev) => ({ ...prev, pitch_target_x: coords.x, pitch_target_y: coords.y }));
   }
 
   function applyTemplate(templateKey) {
@@ -828,72 +935,264 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
             </div>
           )}
 
-          {/* Interactive 22-Yard Pitch Strip & Bowling Target */}
-          <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-white flex items-center gap-1.5">
-                <Target className="w-4 h-4 text-rose-400" />
-                22-Yard Pitch &amp; Line/Length Plan
-              </h3>
-              <span className="text-[11px] text-slate-400">
-                {isCaptain ? 'Tap pitch to set target' : draft.pitch_condition}
-              </span>
-            </div>
+          {/* Interactive Phone-Sized 22-Yard Pitch & Live Side-Angle Trajectory */}
+          {(() => {
+            const activePt = hoverPitch || {
+              x: draft.pitch_target_x,
+              y: draft.pitch_target_y,
+            };
+            const analysis = analyzePitchPoint({
+              x: activePt.x,
+              y: activePt.y,
+              pitchCondition: draft.pitch_condition,
+              bowlerType: draft.bowler_type,
+              batterHand: draft.batter_hand,
+            });
 
-            <div
-              ref={pitchRef}
-              onClick={handlePitchClick}
-              className={`relative h-44 rounded-xl bg-gradient-to-b ${pitchGradient} border border-amber-500/30 overflow-hidden select-none ${
-                isCaptain ? 'cursor-crosshair' : ''
-              }`}
-            >
-              {/* Length Zone Guides */}
-              <div className="absolute inset-x-0 top-[22%] border-t border-dashed border-white/25 px-2 pt-0.5 text-[10px] text-white/70">
-                Yorker / Full
-              </div>
-              <div className="absolute inset-x-0 top-[46%] border-t border-dashed border-white/25 px-2 pt-0.5 text-[10px] text-white/70">
-                Good Length
-              </div>
-              <div className="absolute inset-x-0 top-[70%] border-t border-dashed border-white/25 px-2 pt-0.5 text-[10px] text-white/70">
-                Back of Length / Short
-              </div>
+            // Side-angle SVG mapping: X = distance from stumps (0m..18.5m) -> svgX (14..94)
+            // Y = height (0m..2.3m) -> svgY (50..6), Stumps top 0.711m -> svgY ~ 36.4
+            const mapX = (distM) => 14 + (distM / analysis.releaseDist) * 80;
+            const mapY = (hM) => 50 - (Math.min(2.3, Math.max(0, hM)) / 2.3) * 44;
 
-              {/* Stump Lines */}
-              <div className="absolute inset-y-0 left-1/2 w-px bg-white/15" />
-              <div className="absolute top-2 left-1/2 -translate-x-1/2 flex gap-1.5">
-                <span className="w-1 h-3 bg-amber-300 rounded-full" />
-                <span className="w-1 h-3 bg-amber-300 rounded-full" />
-                <span className="w-1 h-3 bg-amber-300 rounded-full" />
-              </div>
+            const stumpTopY = mapY(0.711);
+            const bounceSvgX = mapX(analysis.distanceMeters);
+            const releaseSvgX = mapX(analysis.releaseDist);
+            const releaseSvgY = mapY(analysis.releaseHeight);
+            const impactSvgX = mapX(0);
+            const impactSvgY = mapY(analysis.heightAtStumpsM);
 
-              {/* Target Bowling Spot */}
-              <div
-                className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-                style={{
-                  left: `${draft.pitch_target_x}%`,
-                  top: `${draft.pitch_target_y}%`,
-                }}
-              >
-                <div className="w-6 h-6 rounded-full border-2 border-rose-400 bg-rose-500/30 flex items-center justify-center animate-pulse">
-                  <div className="w-2 h-2 rounded-full bg-rose-300" />
+            // Control point for smooth pre-bounce curve (higher loop for spin)
+            const preCtrlX = (releaseSvgX + bounceSvgX) / 2;
+            const preCtrlY =
+              (releaseSvgY + 50) / 2 - (analysis.isSpin ? 9 : 2.5);
+
+            // Post-bounce slight upward curve onto stumps
+            const postCtrlX = (bounceSvgX + impactSvgX) / 2;
+            const postCtrlY = (50 + impactSvgY) / 2 - 2.2;
+
+            const toneClass =
+              analysis.lengthTone === 'sky'
+                ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
+                : analysis.lengthTone === 'cyan'
+                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                : analysis.lengthTone === 'emerald'
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                : analysis.lengthTone === 'amber'
+                ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                : 'bg-rose-500/15 text-rose-300 border-rose-500/40';
+
+            return (
+              <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold text-sm text-white flex items-center gap-1.5">
+                    <Target className="w-4 h-4 text-rose-400" />
+                    Real-Time Pitch &amp; Side Bounce View
+                  </h3>
+                  <span className="text-[11px] text-slate-400">
+                    {hoverPitch
+                      ? 'Live cursor preview'
+                      : isCaptain
+                      ? 'Move & tap to lock spot'
+                      : 'Move cursor/finger to inspect'}
+                  </span>
+                </div>
+
+                {/* Live Length & Line HUD */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-950/90 border border-slate-800 px-3 py-2">
+                  <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${toneClass}`}>
+                    {analysis.lengthLabel} ({analysis.distanceMeters}m)
+                  </span>
+                  <span className="text-xs font-medium text-slate-200">{analysis.lineLabel}</span>
+                </div>
+
+                {/* Phone-dimension proportioned 22-Yard Top-Down Pitch */}
+                <div className="mx-auto w-full max-w-[300px] rounded-2xl border-2 border-slate-700/80 bg-slate-950 p-2 shadow-xl">
+                  <div className="text-[10px] text-center text-slate-400 mb-1 flex items-center justify-between px-1">
+                    <span>{draft.batter_hand === 'RHB' ? 'OFF' : 'LEG'}</span>
+                    <span className="font-semibold text-slate-300">Batting End (Stumps)</span>
+                    <span>{draft.batter_hand === 'RHB' ? 'LEG' : 'OFF'}</span>
+                  </div>
+
+                  <div
+                    ref={pitchRef}
+                    onPointerMove={handlePitchPointerMove}
+                    onPointerLeave={() => setHoverPitch(null)}
+                    onClick={handlePitchClick}
+                    className={`relative aspect-[9/13] w-full rounded-xl bg-gradient-to-b ${pitchGradient} border border-amber-500/40 overflow-hidden select-none touch-none ${
+                      isCaptain ? 'cursor-crosshair' : 'cursor-pointer'
+                    }`}
+                  >
+                    {/* Length Zone Bands */}
+                    <div className="absolute inset-x-0 top-[10%] border-t border-white/40 px-2 pt-0.5 text-[9px] font-semibold text-sky-200">
+                      Yorker (0-2m)
+                    </div>
+                    <div className="absolute inset-x-0 top-[22%] border-t border-dashed border-white/25 px-2 pt-0.5 text-[9px] text-cyan-200/80">
+                      Full (2-4m)
+                    </div>
+                    <div className="absolute inset-x-0 top-[35%] border-t border-dashed border-emerald-300/40 px-2 pt-0.5 text-[9px] font-semibold text-emerald-200">
+                      Good Length (4-6.2m)
+                    </div>
+                    <div className="absolute inset-x-0 top-[49%] border-t border-dashed border-amber-300/40 px-2 pt-0.5 text-[9px] text-amber-200">
+                      Back of Length (6.2-8.2m)
+                    </div>
+                    <div className="absolute inset-x-0 top-[63%] border-t border-dashed border-rose-300/40 px-2 pt-0.5 text-[9px] font-semibold text-rose-200">
+                      Short Pitch (8.2m+)
+                    </div>
+
+                    {/* Stump Line Channels */}
+                    <div className="absolute inset-y-0 left-[44%] w-px bg-white/15" />
+                    <div className="absolute inset-y-0 left-1/2 w-px bg-white/25" />
+                    <div className="absolute inset-y-0 left-[56%] w-px bg-white/15" />
+
+                    {/* Batting Stumps + Popping Crease */}
+                    <div className="absolute inset-x-[15%] top-[10%] border-t border-white/60" />
+                    <div className="absolute top-[7%] left-1/2 -translate-x-1/2 flex gap-2">
+                      <span className="w-1 h-2.5 bg-amber-300 rounded-full" />
+                      <span className="w-1 h-2.5 bg-amber-300 rounded-full" />
+                      <span className="w-1 h-2.5 bg-amber-300 rounded-full" />
+                    </div>
+
+                    {/* Saved Captain Target Spot */}
+                    <div
+                      className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                      style={{
+                        left: `${draft.pitch_target_x}%`,
+                        top: `${draft.pitch_target_y}%`,
+                      }}
+                    >
+                      <div className="w-6 h-6 rounded-full border-2 border-rose-400 bg-rose-500/25 flex items-center justify-center">
+                        <div className="w-2 h-2 rounded-full bg-rose-300" />
+                      </div>
+                    </div>
+
+                    {/* Live Cursor / Hover Preview Spot */}
+                    {hoverPitch && (
+                      <div
+                        className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                        style={{
+                          left: `${hoverPitch.x}%`,
+                          top: `${hoverPitch.y}%`,
+                        }}
+                      >
+                        <div className="w-7 h-7 rounded-full border-2 border-white bg-white/15 flex items-center justify-center shadow">
+                          <div className="w-2 h-2 rounded-full bg-emerald-300" />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Side-Angle View: Height onto Wickets */}
+                <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-white">Side-Angle Wickets Trajectory</span>
+                    <span
+                      className={`font-bold px-2 py-0.5 rounded-md ${
+                        analysis.hittingStumps
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : analysis.heightAtStumpsM <= 0.72
+                          ? 'bg-amber-500/15 text-amber-300'
+                          : 'bg-sky-500/15 text-sky-300'
+                      }`}
+                    >
+                      {analysis.heightAtStumpsM}m &middot; {analysis.stumpVerdict}
+                    </span>
+                  </div>
+
+                  <svg viewBox="0 0 100 58" className="w-full h-32 rounded-lg bg-slate-900/90 border border-slate-800">
+                    {/* Height guides: Stump top (0.71m), Waist/Chest (1.35m) */}
+                    <line
+                      x1="10"
+                      y1={stumpTopY}
+                      x2="96"
+                      y2={stumpTopY}
+                      stroke="#fbbf24"
+                      strokeWidth="0.35"
+                      strokeDasharray="1.5 1.2"
+                      strokeOpacity="0.6"
+                    />
+                    <text x="72" y={stumpTopY - 1.2} fill="#fbbf24" fontSize="2.7" opacity="0.85">
+                      Stump Top (0.71m)
+                    </text>
+
+                    <line
+                      x1="10"
+                      y1={mapY(1.4)}
+                      x2="96"
+                      y2={mapY(1.4)}
+                      stroke="#94a3b8"
+                      strokeWidth="0.25"
+                      strokeDasharray="1 1.5"
+                      strokeOpacity="0.4"
+                    />
+                    <text x="74" y={mapY(1.4) - 1} fill="#94a3b8" fontSize="2.5" opacity="0.7">
+                      Chest (1.40m)
+                    </text>
+
+                    {/* Pitch ground */}
+                    <line x1="6" y1="50" x2="96" y2="50" stroke="#d97706" strokeWidth="1.2" />
+
+                    {/* Batting Stumps (0.711m) */}
+                    <line x1={impactSvgX} y1="50" x2={impactSvgX} y2={stumpTopY} stroke="#fef08a" strokeWidth="1.3" />
+                    <line x1={impactSvgX - 1.2} y1={stumpTopY} x2={impactSvgX + 1.2} y2={stumpTopY} stroke="#f59e0b" strokeWidth="0.8" />
+                    <text x={impactSvgX - 3} y="55" fill="#cbd5e1" fontSize="2.6">
+                      Wickets
+                    </text>
+
+                    {/* Bowler release point */}
+                    <circle cx={releaseSvgX} cy={releaseSvgY} r="1.4" fill="#a78bfa" />
+                    <text x={releaseSvgX - 9} y="55" fill="#cbd5e1" fontSize="2.6">
+                      Bowler
+                    </text>
+
+                    {/* Pre-bounce trajectory */}
+                    <path
+                      d={`M ${releaseSvgX} ${releaseSvgY} Q ${preCtrlX} ${preCtrlY} ${bounceSvgX} 50`}
+                      fill="none"
+                      stroke="#38bdf8"
+                      strokeWidth="0.9"
+                      strokeDasharray="1.8 1"
+                    />
+
+                    {/* Bounce marker */}
+                    <circle cx={bounceSvgX} cy="50" r="1.5" fill="#f43f5e" />
+
+                    {/* Post-bounce trajectory onto wickets */}
+                    <path
+                      d={`M ${bounceSvgX} 50 Q ${postCtrlX} ${postCtrlY} ${impactSvgX} ${impactSvgY}`}
+                      fill="none"
+                      stroke={analysis.hittingStumps ? '#10b981' : '#f59e0b'}
+                      strokeWidth="1.2"
+                    />
+
+                    {/* Height at Wickets Ball Dot */}
+                    <circle
+                      cx={impactSvgX}
+                      cy={impactSvgY}
+                      r="1.9"
+                      fill={analysis.hittingStumps ? '#10b981' : '#f43f5e'}
+                      stroke="#ffffff"
+                      strokeWidth="0.5"
+                    />
+                  </svg>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Captain&apos;s Pitch &amp; Bowling Instructions
+                  </label>
+                  <textarea
+                    rows={2}
+                    disabled={!isCaptain}
+                    value={draft.pitch_notes}
+                    onChange={(e) => setDraft((p) => ({ ...p, pitch_notes: e.target.value }))}
+                    placeholder="e.g. Bowl back of a length into the pitch; protect deep square leg."
+                    className="w-full bg-slate-950 border border-slate-800 disabled:opacity-70 rounded-xl px-3 py-2 text-xs text-white"
+                  />
                 </div>
               </div>
-            </div>
-
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                Captain&apos;s Pitch &amp; Bowling Instructions
-              </label>
-              <textarea
-                rows={2}
-                disabled={!isCaptain}
-                value={draft.pitch_notes}
-                onChange={(e) => setDraft((p) => ({ ...p, pitch_notes: e.target.value }))}
-                placeholder="e.g. Bowl back of a length into the pitch; protect deep square leg."
-                className="w-full bg-slate-950 border border-slate-800 disabled:opacity-70 rounded-xl px-3 py-2 text-xs text-white"
-              />
-            </div>
-          </div>
+            );
+          })()}
         </div>
       </div>
     </div>
