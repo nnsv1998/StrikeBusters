@@ -1,4 +1,3 @@
-import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -134,6 +133,7 @@ export async function initDb(options = {}) {
     });
     dbAdapter = createPgAdapter(pool);
   } else {
+    const { DatabaseSync } = await import('node:sqlite');
     const dataDir = process.env.DATA_DIR || path.resolve(process.cwd(), 'data');
     const dbPath = opts.dbPath || process.env.DB_PATH || path.join(dataDir, 'strikebusters.sqlite');
 

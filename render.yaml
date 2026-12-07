@@ -3,12 +3,14 @@ services:
     name: strikebusters-cricket-app
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
+    buildCommand: npm install --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: '22.14.0'
       - key: APP_SECRET
         generateValue: true
       - key: SEED_DEMO
