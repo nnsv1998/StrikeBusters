@@ -3,7 +3,10 @@
   "appName": "StrikeBusters",
   "webDir": "dist",
   "server": {
+    "url": "https://strikebusters-cricket-app.onrender.com",
     "androidScheme": "https",
-    "cleartext": true
+    "allowNavigation": [
+      "strikebusters-cricket-app.onrender.com"
+    ]
   }
 }

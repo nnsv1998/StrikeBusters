@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       api_url:
-        description: 'Optional default Club Server URL (e.g. https://your-tunnel.trycloudflare.com)'
+        description: 'Club Server URL'
         required: false
-        default: ''
+        default: 'https://strikebusters-cricket-app.onrender.com'
       build_ios:
         description: 'Also build unsigned iOS app on macOS runner'
         type: boolean
@@ -33,12 +33,18 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache Android debug keystore for in-place updates
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
       - name: Install dependencies
         run: npm ci
 
       - name: Build web app & sync Android Capacitor
         env:
-          VITE_API_URL: ${{ github.event.inputs.api_url || 'https://bool-defined-bloggers-donations.trycloudflare.com' }}
+          VITE_API_URL: ${{ github.event.inputs.api_url || 'https://strikebusters-cricket-app.onrender.com' }}
         run: |
           npm run build
           npx cap sync android
@@ -56,7 +62,7 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
   build-ios-unsigned:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.build_ios == 'true' }}
+    if: ${{ github.event.inputs.build_ios == 'true' && github.event_name == 'workflow_dispatch' }}
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -73,7 +79,7 @@ jobs:
 
       - name: Build web app & sync iOS Capacitor
         env:
-          VITE_API_URL: ${{ github.event.inputs.api_url || 'https://bool-defined-bloggers-donations.trycloudflare.com' }}
+          VITE_API_URL: ${{ github.event.inputs.api_url || 'https://strikebusters-cricket-app.onrender.com' }}
         run: |
           npm run build
           npx cap sync ios
@@ -81,7 +87,7 @@ jobs:
       - name: Build unsigned iOS app bundle
         working-directory: ios/App
         run: |
-          xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO -derivedDataPath build clean build
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos CODE_SIGN_ALLOWED=NO -derivedDataPath build clean build
 
       - name: Upload Unsigned iOS App
         uses: actions/upload-artifact@v4
