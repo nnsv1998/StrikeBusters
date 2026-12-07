@@ -75,19 +75,19 @@ export function sanitizeUser(row) {
   return safe;
 }
 
-export function authenticateUserFromToken(token) {
+export async function authenticateUserFromToken(token) {
   const decoded = verifyToken(token);
   if (!decoded || !decoded.userId) return null;
   const db = getDb();
-  const user = db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(decoded.userId);
+  const user = await db.get('SELECT * FROM users WHERE id = ? AND is_active = 1', decoded.userId);
   if (!user) return null;
   return sanitizeUser(user);
 }
 
-export function requireAuth(req, res, next) {
+export async function requireAuth(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  const user = authenticateUserFromToken(token);
+  const user = await authenticateUserFromToken(token);
   if (!user) {
     return res.status(401).json({ error: 'Unauthorized. Please sign in.' });
   }

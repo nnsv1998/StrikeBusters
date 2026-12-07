@@ -48,28 +48,26 @@ const DEFAULT_POSITIONS = [
   { id: 'f9', role: 'fielder', label: 'Fine Leg', x: 74, y: 18, player_id: null },
 ];
 
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const db = getDb();
-  let rows = db
-    .prepare(
-      `SELECT fs.*, u.name AS updated_by_name
-       FROM field_setups fs
-       LEFT JOIN users u ON u.id = fs.updated_by
-       WHERE fs.team_id = ?
-       ORDER BY fs.is_active DESC, fs.updated_at DESC`
-    )
-    .all(req.user.team_id);
+  let rows = await db.all(
+    `SELECT fs.*, u.name AS updated_by_name
+     FROM field_setups fs
+     LEFT JOIN users u ON u.id = fs.updated_by
+     WHERE fs.team_id = ?
+     ORDER BY fs.is_active DESC, fs.updated_at DESC`,
+    req.user.team_id
+  );
 
   if (rows.length === 0) {
     const id = `field_${crypto.randomUUID().slice(0, 8)}`;
     const now = new Date().toISOString();
-    db.prepare(`
-      INSERT INTO field_setups (
+    await db.run(
+      `INSERT INTO field_setups (
         id, team_id, name, phase, bowler_type, batter_hand, pitch_condition,
         pitch_target_x, pitch_target_y, pitch_notes, positions_json, is_active, updated_by, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-    `).run(
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       id,
       req.user.team_id,
       'Powerplay Attack (2 Outside)',
@@ -85,15 +83,14 @@ router.get('/', (req, res) => {
       now
     );
 
-    rows = db
-      .prepare(
-        `SELECT fs.*, u.name AS updated_by_name
-         FROM field_setups fs
-         LEFT JOIN users u ON u.id = fs.updated_by
-         WHERE fs.team_id = ?
-         ORDER BY fs.is_active DESC, fs.updated_at DESC`
-      )
-      .all(req.user.team_id);
+    rows = await db.all(
+      `SELECT fs.*, u.name AS updated_by_name
+       FROM field_setups fs
+       LEFT JOIN users u ON u.id = fs.updated_by
+       WHERE fs.team_id = ?
+       ORDER BY fs.is_active DESC, fs.updated_at DESC`,
+      req.user.team_id
+    );
   }
 
   res.json({
@@ -101,7 +98,7 @@ router.get('/', (req, res) => {
   });
 });
 
-router.post('/', requireCaptain, (req, res) => {
+router.post('/', requireCaptain, async (req, res) => {
   const {
     name,
     phase = 'Powerplay (1-6)',
@@ -122,25 +119,23 @@ router.post('/', requireCaptain, (req, res) => {
   const db = getDb();
   const teamId = req.user.team_id;
   const validUserIds = new Set(
-    db.prepare('SELECT id FROM users WHERE team_id = ?').all(teamId).map((u) => u.id)
+    (await db.all('SELECT id FROM users WHERE team_id = ?', teamId)).map((u) => u.id)
   );
   const cleanPositions = sanitizePositions(positions, validUserIds);
   const id = `field_${crypto.randomUUID().slice(0, 8)}`;
   const now = new Date().toISOString();
 
-  db.exec('BEGIN');
-  try {
+  await db.transaction(async (tx) => {
     if (is_active) {
-      db.prepare('UPDATE field_setups SET is_active = 0 WHERE team_id = ?').run(teamId);
+      await tx.run('UPDATE field_setups SET is_active = 0 WHERE team_id = ?', teamId);
     }
 
-    db.prepare(`
-      INSERT INTO field_setups (
+    await tx.run(
+      `INSERT INTO field_setups (
         id, team_id, name, phase, bowler_type, batter_hand, pitch_condition,
         pitch_target_x, pitch_target_y, pitch_notes, positions_json, is_active, updated_by, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       teamId,
       String(name).trim(),
@@ -156,24 +151,21 @@ router.post('/', requireCaptain, (req, res) => {
       req.user.id,
       now
     );
-
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 
   broadcastToTeam(teamId, 'field_updated', { field_id: id });
-  const created = db.prepare('SELECT * FROM field_setups WHERE id = ?').get(id);
+  const created = await db.get('SELECT * FROM field_setups WHERE id = ?', id);
   res.status(201).json({ setup: formatRow(created) });
 });
 
-router.patch('/:id', requireCaptain, (req, res) => {
+router.patch('/:id', requireCaptain, async (req, res) => {
   const db = getDb();
   const teamId = req.user.team_id;
-  const existing = db
-    .prepare('SELECT * FROM field_setups WHERE id = ? AND team_id = ?')
-    .get(req.params.id, teamId);
+  const existing = await db.get(
+    'SELECT * FROM field_setups WHERE id = ? AND team_id = ?',
+    req.params.id,
+    teamId
+  );
 
   if (!existing) {
     return res.status(404).json({ error: 'Field setup not found.' });
@@ -193,7 +185,7 @@ router.patch('/:id', requireCaptain, (req, res) => {
   } = req.body || {};
 
   const validUserIds = new Set(
-    db.prepare('SELECT id FROM users WHERE team_id = ?').all(teamId).map((u) => u.id)
+    (await db.all('SELECT id FROM users WHERE team_id = ?', teamId)).map((u) => u.id)
   );
   const nextPositionsJson =
     positions !== undefined
@@ -201,19 +193,17 @@ router.patch('/:id', requireCaptain, (req, res) => {
       : existing.positions_json;
   const now = new Date().toISOString();
 
-  db.exec('BEGIN');
-  try {
+  await db.transaction(async (tx) => {
     if (is_active === true) {
-      db.prepare('UPDATE field_setups SET is_active = 0 WHERE team_id = ?').run(teamId);
+      await tx.run('UPDATE field_setups SET is_active = 0 WHERE team_id = ?', teamId);
     }
 
-    db.prepare(`
-      UPDATE field_setups
-      SET name = ?, phase = ?, bowler_type = ?, batter_hand = ?, pitch_condition = ?,
-          pitch_target_x = ?, pitch_target_y = ?, pitch_notes = ?, positions_json = ?,
-          is_active = ?, updated_by = ?, updated_at = ?
-      WHERE id = ?
-    `).run(
+    await tx.run(
+      `UPDATE field_setups
+       SET name = ?, phase = ?, bowler_type = ?, batter_hand = ?, pitch_condition = ?,
+           pitch_target_x = ?, pitch_target_y = ?, pitch_notes = ?, positions_json = ?,
+           is_active = ?, updated_by = ?, updated_at = ?
+       WHERE id = ?`,
       name !== undefined ? String(name).trim() || existing.name : existing.name,
       phase !== undefined ? String(phase).trim() : existing.phase,
       bowler_type !== undefined ? String(bowler_type).trim() : existing.bowler_type,
@@ -232,53 +222,48 @@ router.patch('/:id', requireCaptain, (req, res) => {
       now,
       existing.id
     );
-
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 
   broadcastToTeam(teamId, 'field_updated', { field_id: existing.id });
-  const updated = db.prepare('SELECT * FROM field_setups WHERE id = ?').get(existing.id);
+  const updated = await db.get('SELECT * FROM field_setups WHERE id = ?', existing.id);
   res.json({ setup: formatRow(updated) });
 });
 
-router.post('/:id/activate', requireCaptain, (req, res) => {
+router.post('/:id/activate', requireCaptain, async (req, res) => {
   const db = getDb();
   const teamId = req.user.team_id;
-  const existing = db
-    .prepare('SELECT id FROM field_setups WHERE id = ? AND team_id = ?')
-    .get(req.params.id, teamId);
+  const existing = await db.get(
+    'SELECT id FROM field_setups WHERE id = ? AND team_id = ?',
+    req.params.id,
+    teamId
+  );
 
   if (!existing) {
     return res.status(404).json({ error: 'Field setup not found.' });
   }
 
   const now = new Date().toISOString();
-  db.exec('BEGIN');
-  try {
-    db.prepare('UPDATE field_setups SET is_active = 0 WHERE team_id = ?').run(teamId);
-    db.prepare('UPDATE field_setups SET is_active = 1, updated_by = ?, updated_at = ? WHERE id = ?').run(
+  await db.transaction(async (tx) => {
+    await tx.run('UPDATE field_setups SET is_active = 0 WHERE team_id = ?', teamId);
+    await tx.run(
+      'UPDATE field_setups SET is_active = 1, updated_by = ?, updated_at = ? WHERE id = ?',
       req.user.id,
       now,
       existing.id
     );
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 
   broadcastToTeam(teamId, 'field_updated', { field_id: existing.id });
   res.json({ ok: true });
 });
 
-router.delete('/:id', requireCaptain, (req, res) => {
+router.delete('/:id', requireCaptain, async (req, res) => {
   const db = getDb();
-  const info = db
-    .prepare('DELETE FROM field_setups WHERE id = ? AND team_id = ?')
-    .run(req.params.id, req.user.team_id);
+  const info = await db.run(
+    'DELETE FROM field_setups WHERE id = ? AND team_id = ?',
+    req.params.id,
+    req.user.team_id
+  );
 
   if (info.changes === 0) {
     return res.status(404).json({ error: 'Field setup not found.' });

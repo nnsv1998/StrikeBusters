@@ -12,8 +12,8 @@ import statsRoutes from './routes/stats.js';
 import planningRoutes from './routes/planning.js';
 import fieldRoutes from './routes/field.js';
 
-export function createApp({ dbPath } = {}) {
-  initDb(dbPath);
+export async function createApp({ dbPath, databaseUrl } = {}) {
+  await initDb({ dbPath, databaseUrl });
 
   const app = express();
   app.use((req, res, next) => {
@@ -68,8 +68,14 @@ const isDirectRun =
 
 if (isDirectRun) {
   const port = Number(process.env.PORT) || 3000;
-  const { server } = createApp();
-  server.listen(port, '0.0.0.0', () => {
-    console.log(`StrikeBusters server listening on http://localhost:${port}`);
-  });
+  createApp()
+    .then(({ server }) => {
+      server.listen(port, '0.0.0.0', () => {
+        console.log(`StrikeBusters server listening on http://localhost:${port}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to start server:', err);
+      process.exit(1);
+    });
 }

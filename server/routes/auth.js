@@ -9,23 +9,25 @@ const router = express.Router();
 const AVATAR_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#ef4444'];
 
 function makeInviteCode(teamName) {
-  const prefix = (teamName || 'CLUB')
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .toUpperCase()
-    .slice(0, 6) || 'CLUB';
+  const prefix =
+    (teamName || 'CLUB')
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toUpperCase()
+      .slice(0, 6) || 'CLUB';
   const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
   return `${prefix}-${suffix}`;
 }
 
 function makeSlug(name) {
-  const base = (name || 'club')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '') || 'club';
+  const base =
+    (name || 'club')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'club';
   return `${base}-${crypto.randomBytes(2).toString('hex')}`;
 }
 
-router.post('/login', (req, res) => {
+router.post('/login', async (req, res) => {
   const { email, password } = req.body || {};
   if (!email || !password) {
     return res.status(400).json({ error: 'Email and password are required.' });
@@ -33,13 +35,16 @@ router.post('/login', (req, res) => {
 
   const db = getDb();
   const normalizedEmail = String(email).trim().toLowerCase();
-  const user = db.prepare('SELECT * FROM users WHERE lower(email) = ? AND is_active = 1').get(normalizedEmail);
+  const user = await db.get(
+    'SELECT * FROM users WHERE lower(email) = ? AND is_active = 1',
+    normalizedEmail
+  );
 
   if (!user || !verifyPassword(String(password), user.password_hash)) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
 
-  const team = db.prepare('SELECT * FROM teams WHERE id = ?').get(user.team_id);
+  const team = await db.get('SELECT * FROM teams WHERE id = ?', user.team_id);
   const token = signToken({ userId: user.id, teamId: user.team_id, role: user.role });
 
   res.json({
@@ -49,9 +54,18 @@ router.post('/login', (req, res) => {
   });
 });
 
-router.post('/join', (req, res) => {
-  const { invite_code, name, email, password, player_role, batting_style, bowling_style, upi_id, phone } =
-    req.body || {};
+router.post('/join', async (req, res) => {
+  const {
+    invite_code,
+    name,
+    email,
+    password,
+    player_role,
+    batting_style,
+    bowling_style,
+    upi_id,
+    phone,
+  } = req.body || {};
 
   if (!invite_code || !name || !email || !password) {
     return res.status(400).json({ error: 'Invite code, name, email, and password are required.' });
@@ -62,14 +76,14 @@ router.post('/join', (req, res) => {
 
   const db = getDb();
   const code = String(invite_code).trim().toUpperCase();
-  const team = db.prepare('SELECT * FROM teams WHERE upper(invite_code) = ?').get(code);
+  const team = await db.get('SELECT * FROM teams WHERE upper(invite_code) = ?', code);
 
   if (!team) {
     return res.status(404).json({ error: 'Invalid team invite code. Check with your captain.' });
   }
 
   const normalizedEmail = String(email).trim().toLowerCase();
-  const existing = db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(normalizedEmail);
+  const existing = await db.get('SELECT id FROM users WHERE lower(email) = ?', normalizedEmail);
   if (existing) {
     return res.status(409).json({ error: 'An account with this email already exists.' });
   }
@@ -78,10 +92,9 @@ router.post('/join', (req, res) => {
   const now = new Date().toISOString();
   const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
 
-  db.prepare(`
-    INSERT INTO users (id, team_id, name, email, password_hash, role, batting_style, bowling_style, player_role, upi_id, phone, avatar_color, created_at)
-    VALUES (?, ?, ?, ?, ?, 'player', ?, ?, ?, ?, ?, ?, ?)
-  `).run(
+  await db.run(
+    `INSERT INTO users (id, team_id, name, email, password_hash, role, batting_style, bowling_style, player_role, upi_id, phone, avatar_color, created_at)
+     VALUES (?, ?, ?, ?, ?, 'player', ?, ?, ?, ?, ?, ?, ?)`,
     userId,
     team.id,
     String(name).trim(),
@@ -96,7 +109,7 @@ router.post('/join', (req, res) => {
     now
   );
 
-  const user = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(userId));
+  const user = sanitizeUser(await db.get('SELECT * FROM users WHERE id = ?', userId));
   const token = signToken({ userId: user.id, teamId: team.id, role: user.role });
 
   broadcastToTeam(team.id, 'squad_updated', { user });
@@ -104,7 +117,7 @@ router.post('/join', (req, res) => {
   res.status(201).json({ token, user, team });
 });
 
-router.post('/register-team', (req, res) => {
+router.post('/register-team', async (req, res) => {
   const { team_name, home_ground, name, email, password, upi_id } = req.body || {};
 
   if (!team_name || !name || !email || !password) {
@@ -116,7 +129,7 @@ router.post('/register-team', (req, res) => {
 
   const db = getDb();
   const normalizedEmail = String(email).trim().toLowerCase();
-  const existing = db.prepare('SELECT id FROM users WHERE lower(email) = ?').get(normalizedEmail);
+  const existing = await db.get('SELECT id FROM users WHERE lower(email) = ?', normalizedEmail);
   if (existing) {
     return res.status(409).json({ error: 'An account with this email already exists.' });
   }
@@ -126,12 +139,10 @@ router.post('/register-team', (req, res) => {
   const now = new Date().toISOString();
   const inviteCode = makeInviteCode(team_name);
 
-  db.exec('BEGIN');
-  try {
-    db.prepare(`
-      INSERT INTO teams (id, name, slug, invite_code, currency, home_ground, description, created_at)
-      VALUES (?, ?, ?, ?, 'INR', ?, ?, ?)
-    `).run(
+  await db.transaction(async (tx) => {
+    await tx.run(
+      `INSERT INTO teams (id, name, slug, invite_code, currency, home_ground, description, created_at)
+       VALUES (?, ?, ?, ?, 'INR', ?, ?, ?)`,
       teamId,
       String(team_name).trim(),
       makeSlug(team_name),
@@ -141,10 +152,9 @@ router.post('/register-team', (req, res) => {
       now
     );
 
-    db.prepare(`
-      INSERT INTO users (id, team_id, name, email, password_hash, role, player_role, upi_id, avatar_color, created_at)
-      VALUES (?, ?, ?, ?, ?, 'captain', 'All-rounder', ?, '#10b981', ?)
-    `).run(
+    await tx.run(
+      `INSERT INTO users (id, team_id, name, email, password_hash, role, player_role, upi_id, avatar_color, created_at)
+       VALUES (?, ?, ?, ?, ?, 'captain', 'All-rounder', ?, '#10b981', ?)`,
       userId,
       teamId,
       String(name).trim(),
@@ -154,33 +164,27 @@ router.post('/register-team', (req, res) => {
       now
     );
 
-    db.prepare(`
-      INSERT INTO messages (id, team_id, channel, user_id, body, is_pinned, created_at)
-      VALUES (?, ?, 'general', ?, ?, 1, ?)
-    `).run(
+    await tx.run(
+      `INSERT INTO messages (id, team_id, channel, user_id, body, is_pinned, created_at)
+       VALUES (?, ?, 'general', ?, ?, 1, ?)`,
       `msg_${crypto.randomUUID().slice(0, 8)}`,
       teamId,
       userId,
       `Welcome to ${String(team_name).trim()}! Share invite code ${inviteCode} with your squad to join.`,
       now
     );
+  });
 
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-
-  const team = db.prepare('SELECT * FROM teams WHERE id = ?').get(teamId);
-  const user = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(userId));
+  const team = await db.get('SELECT * FROM teams WHERE id = ?', teamId);
+  const user = sanitizeUser(await db.get('SELECT * FROM users WHERE id = ?', userId));
   const token = signToken({ userId: user.id, teamId: team.id, role: user.role });
 
   res.status(201).json({ token, user, team });
 });
 
-router.get('/me', requireAuth, (req, res) => {
+router.get('/me', requireAuth, async (req, res) => {
   const db = getDb();
-  const team = db.prepare('SELECT * FROM teams WHERE id = ?').get(req.user.team_id);
+  const team = await db.get('SELECT * FROM teams WHERE id = ?', req.user.team_id);
   res.json({
     user: req.user,
     team,
@@ -188,23 +192,22 @@ router.get('/me', requireAuth, (req, res) => {
   });
 });
 
-router.patch('/profile', requireAuth, (req, res) => {
+router.patch('/profile', requireAuth, async (req, res) => {
   const { name, batting_style, bowling_style, player_role, jersey_number, upi_id, phone, avatar_color } =
     req.body || {};
 
   const db = getDb();
-  const current = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  const current = await db.get('SELECT * FROM users WHERE id = ?', req.user.id);
 
   const parsedJersey =
     jersey_number === '' || jersey_number === null || jersey_number === undefined
       ? current.jersey_number
       : Number(jersey_number);
 
-  db.prepare(`
-    UPDATE users
-    SET name = ?, batting_style = ?, bowling_style = ?, player_role = ?, jersey_number = ?, upi_id = ?, phone = ?, avatar_color = ?
-    WHERE id = ?
-  `).run(
+  await db.run(
+    `UPDATE users
+     SET name = ?, batting_style = ?, bowling_style = ?, player_role = ?, jersey_number = ?, upi_id = ?, phone = ?, avatar_color = ?
+     WHERE id = ?`,
     name !== undefined ? String(name).trim() || current.name : current.name,
     batting_style !== undefined ? String(batting_style).trim() : current.batting_style,
     bowling_style !== undefined ? String(bowling_style).trim() : current.bowling_style,
@@ -216,7 +219,7 @@ router.patch('/profile', requireAuth, (req, res) => {
     req.user.id
   );
 
-  const updated = sanitizeUser(db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id));
+  const updated = sanitizeUser(await db.get('SELECT * FROM users WHERE id = ?', req.user.id));
   broadcastToTeam(req.user.team_id, 'squad_updated', { user: updated });
   res.json({ user: updated });
 });

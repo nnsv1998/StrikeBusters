@@ -23,13 +23,12 @@ export function computeEqualSplits(totalPaise, userIds) {
 /**
  * Computes per-player financial summary and simplified settlement suggestions.
  */
-export function calculateTeamMoneySummary(db, teamId) {
-  const members = db
-    .prepare(
-      `SELECT id, name, role, player_role, upi_id, avatar_color, is_active
-       FROM users WHERE team_id = ? ORDER BY name ASC`
-    )
-    .all(teamId);
+export async function calculateTeamMoneySummary(db, teamId) {
+  const members = await db.all(
+    `SELECT id, name, role, player_role, upi_id, avatar_color, is_active
+     FROM users WHERE team_id = ? ORDER BY name ASC`,
+    teamId
+  );
 
   const memberMap = new Map();
   for (const m of members) {
@@ -47,9 +46,10 @@ export function calculateTeamMoneySummary(db, teamId) {
     });
   }
 
-  const expenses = db
-    .prepare(`SELECT id, paid_by, amount_paise FROM expenses WHERE team_id = ?`)
-    .all(teamId);
+  const expenses = await db.all(
+    `SELECT id, paid_by, amount_paise FROM expenses WHERE team_id = ?`,
+    teamId
+  );
 
   let totalSpendPaise = 0;
   for (const exp of expenses) {
@@ -58,27 +58,25 @@ export function calculateTeamMoneySummary(db, teamId) {
     if (payer) payer.paid_paise += exp.amount_paise;
   }
 
-  const splits = db
-    .prepare(
-      `SELECT es.user_id, es.amount_paise
-       FROM expense_splits es
-       JOIN expenses e ON e.id = es.expense_id
-       WHERE e.team_id = ?`
-    )
-    .all(teamId);
+  const splits = await db.all(
+    `SELECT es.user_id, es.amount_paise
+     FROM expense_splits es
+     JOIN expenses e ON e.id = es.expense_id
+     WHERE e.team_id = ?`,
+    teamId
+  );
 
   for (const sp of splits) {
     const participant = memberMap.get(sp.user_id);
     if (participant) participant.owed_paise += sp.amount_paise;
   }
 
-  const settlements = db
-    .prepare(
-      `SELECT from_user_id, to_user_id, amount_paise
-       FROM settlements
-       WHERE team_id = ? AND status = 'completed'`
-    )
-    .all(teamId);
+  const settlements = await db.all(
+    `SELECT from_user_id, to_user_id, amount_paise
+     FROM settlements
+     WHERE team_id = ? AND status = 'completed'`,
+    teamId
+  );
 
   let totalSettledPaise = 0;
   for (const st of settlements) {

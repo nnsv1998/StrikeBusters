@@ -14,31 +14,29 @@ function toPaise(rupees) {
   return Math.round(num * 100);
 }
 
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const db = getDb();
   const teamId = req.user.team_id;
 
-  const summary = calculateTeamMoneySummary(db, teamId);
+  const summary = await calculateTeamMoneySummary(db, teamId);
 
-  const expenses = db
-    .prepare(
-      `SELECT e.*, u.name AS paid_by_name, u.upi_id AS paid_by_upi
-       FROM expenses e
-       JOIN users u ON u.id = e.paid_by
-       WHERE e.team_id = ?
-       ORDER BY e.expense_date DESC, e.created_at DESC`
-    )
-    .all(teamId);
+  const expenses = await db.all(
+    `SELECT e.*, u.name AS paid_by_name, u.upi_id AS paid_by_upi
+     FROM expenses e
+     JOIN users u ON u.id = e.paid_by
+     WHERE e.team_id = ?
+     ORDER BY e.expense_date DESC, e.created_at DESC`,
+    teamId
+  );
 
-  const splitRows = db
-    .prepare(
-      `SELECT es.*, u.name AS user_name
-       FROM expense_splits es
-       JOIN expenses e ON e.id = es.expense_id
-       JOIN users u ON u.id = es.user_id
-       WHERE e.team_id = ?`
-    )
-    .all(teamId);
+  const splitRows = await db.all(
+    `SELECT es.*, u.name AS user_name
+     FROM expense_splits es
+     JOIN expenses e ON e.id = es.expense_id
+     JOIN users u ON u.id = es.user_id
+     WHERE e.team_id = ?`,
+    teamId
+  );
 
   const splitsByExpense = new Map();
   for (const row of splitRows) {
@@ -53,16 +51,15 @@ router.get('/', (req, res) => {
     splits: splitsByExpense.get(e.id) || [],
   }));
 
-  const settlements = db
-    .prepare(
-      `SELECT s.*, uf.name AS from_name, ut.name AS to_name, ut.upi_id AS to_upi_id
-       FROM settlements s
-       JOIN users uf ON uf.id = s.from_user_id
-       JOIN users ut ON ut.id = s.to_user_id
-       WHERE s.team_id = ?
-       ORDER BY s.created_at DESC`
-    )
-    .all(teamId);
+  const settlements = await db.all(
+    `SELECT s.*, uf.name AS from_name, ut.name AS to_name, ut.upi_id AS to_upi_id
+     FROM settlements s
+     JOIN users uf ON uf.id = s.from_user_id
+     JOIN users ut ON ut.id = s.to_user_id
+     WHERE s.team_id = ?
+     ORDER BY s.created_at DESC`,
+    teamId
+  );
 
   res.json({
     summary,
@@ -71,7 +68,7 @@ router.get('/', (req, res) => {
   });
 });
 
-router.post('/expenses', (req, res) => {
+router.post('/expenses', async (req, res) => {
   const {
     title,
     category = 'ground',
@@ -95,9 +92,10 @@ router.post('/expenses', (req, res) => {
 
   const db = getDb();
   const teamId = req.user.team_id;
-  const teamMembers = db
-    .prepare('SELECT id FROM users WHERE team_id = ? AND is_active = 1')
-    .all(teamId);
+  const teamMembers = await db.all(
+    'SELECT id FROM users WHERE team_id = ? AND is_active = 1',
+    teamId
+  );
   const validUserIds = new Set(teamMembers.map((m) => m.id));
 
   const payerId = paid_by || req.user.id;
@@ -144,12 +142,10 @@ router.post('/expenses', (req, res) => {
   const now = new Date().toISOString();
   const dateStr = expense_date || now.slice(0, 10);
 
-  db.exec('BEGIN');
-  try {
-    db.prepare(`
-      INSERT INTO expenses (id, team_id, title, category, amount_paise, paid_by, split_type, match_id, expense_date, notes, created_by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+  await db.transaction(async (tx) => {
+    await tx.run(
+      `INSERT INTO expenses (id, team_id, title, category, amount_paise, paid_by, split_type, match_id, expense_date, notes, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       expenseId,
       teamId,
       String(title).trim(),
@@ -164,29 +160,29 @@ router.post('/expenses', (req, res) => {
       now
     );
 
-    const insertSplit = db.prepare(`
-      INSERT INTO expense_splits (id, expense_id, user_id, amount_paise)
-      VALUES (?, ?, ?, ?)
-    `);
     for (const sp of computedSplits) {
-      insertSplit.run(crypto.randomUUID(), expenseId, sp.user_id, sp.amount_paise);
+      await tx.run(
+        `INSERT INTO expense_splits (id, expense_id, user_id, amount_paise)
+         VALUES (?, ?, ?, ?)`,
+        crypto.randomUUID(),
+        expenseId,
+        sp.user_id,
+        sp.amount_paise
+      );
     }
-
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 
   broadcastToTeam(teamId, 'money_updated', { expense_id: expenseId });
   res.status(201).json({ id: expenseId });
 });
 
-router.delete('/expenses/:id', (req, res) => {
+router.delete('/expenses/:id', async (req, res) => {
   const db = getDb();
-  const exp = db
-    .prepare('SELECT * FROM expenses WHERE id = ? AND team_id = ?')
-    .get(req.params.id, req.user.team_id);
+  const exp = await db.get(
+    'SELECT * FROM expenses WHERE id = ? AND team_id = ?',
+    req.params.id,
+    req.user.team_id
+  );
 
   if (!exp) {
     return res.status(404).json({ error: 'Expense not found.' });
@@ -194,15 +190,17 @@ router.delete('/expenses/:id', (req, res) => {
 
   const isLead = ['captain', 'admin'].includes(req.user.role);
   if (!isLead && exp.created_by !== req.user.id && exp.paid_by !== req.user.id) {
-    return res.status(403).json({ error: 'Only the creator, payer, or captain/admin can delete this expense.' });
+    return res
+      .status(403)
+      .json({ error: 'Only the creator, payer, or captain/admin can delete this expense.' });
   }
 
-  db.prepare('DELETE FROM expenses WHERE id = ?').run(exp.id);
+  await db.run('DELETE FROM expenses WHERE id = ?', exp.id);
   broadcastToTeam(req.user.team_id, 'money_updated', { deleted_expense_id: exp.id });
   res.json({ ok: true });
 });
 
-router.post('/settlements', (req, res) => {
+router.post('/settlements', async (req, res) => {
   const {
     from_user_id,
     to_user_id,
@@ -222,8 +220,16 @@ router.post('/settlements', (req, res) => {
 
   const db = getDb();
   const teamId = req.user.team_id;
-  const fromUser = db.prepare('SELECT id FROM users WHERE id = ? AND team_id = ?').get(from_user_id, teamId);
-  const toUser = db.prepare('SELECT id FROM users WHERE id = ? AND team_id = ?').get(to_user_id, teamId);
+  const fromUser = await db.get(
+    'SELECT id FROM users WHERE id = ? AND team_id = ?',
+    from_user_id,
+    teamId
+  );
+  const toUser = await db.get(
+    'SELECT id FROM users WHERE id = ? AND team_id = ?',
+    to_user_id,
+    teamId
+  );
   if (!fromUser || !toUser) {
     return res.status(400).json({ error: 'Both players must belong to your team.' });
   }
@@ -231,10 +237,9 @@ router.post('/settlements', (req, res) => {
   const settlementId = `settle_${crypto.randomUUID().slice(0, 8)}`;
   const now = new Date().toISOString();
 
-  db.prepare(`
-    INSERT INTO settlements (id, team_id, from_user_id, to_user_id, amount_paise, method, upi_ref, notes, status, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?)
-  `).run(
+  await db.run(
+    `INSERT INTO settlements (id, team_id, from_user_id, to_user_id, amount_paise, method, upi_ref, notes, status, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?)`,
     settlementId,
     teamId,
     from_user_id,
@@ -251,22 +256,29 @@ router.post('/settlements', (req, res) => {
   res.status(201).json({ id: settlementId });
 });
 
-router.delete('/settlements/:id', (req, res) => {
+router.delete('/settlements/:id', async (req, res) => {
   const db = getDb();
-  const st = db
-    .prepare('SELECT * FROM settlements WHERE id = ? AND team_id = ?')
-    .get(req.params.id, req.user.team_id);
+  const st = await db.get(
+    'SELECT * FROM settlements WHERE id = ? AND team_id = ?',
+    req.params.id,
+    req.user.team_id
+  );
 
   if (!st) {
     return res.status(404).json({ error: 'Settlement record not found.' });
   }
 
   const isLead = ['captain', 'admin'].includes(req.user.role);
-  if (!isLead && st.created_by !== req.user.id && st.from_user_id !== req.user.id && st.to_user_id !== req.user.id) {
+  if (
+    !isLead &&
+    st.created_by !== req.user.id &&
+    st.from_user_id !== req.user.id &&
+    st.to_user_id !== req.user.id
+  ) {
     return res.status(403).json({ error: 'Not authorized to remove this settlement.' });
   }
 
-  db.prepare('DELETE FROM settlements WHERE id = ?').run(st.id);
+  await db.run('DELETE FROM settlements WHERE id = ?', st.id);
   broadcastToTeam(req.user.team_id, 'money_updated', { deleted_settlement_id: st.id });
   res.json({ ok: true });
 });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { createApp } from '../server/index.js';
 import { computeEqualSplits, simplifyDebts } from '../server/money.js';
+import { convertPlaceholders } from '../server/db.js';
 
 let server;
 let baseUrl;
@@ -10,7 +11,7 @@ let wsBaseUrl;
 
 test.before(async () => {
   process.env.SEED_DEMO = 'true';
-  const created = createApp({ dbPath: ':memory:' });
+  const created = await createApp({ dbPath: ':memory:' });
   server = created.server;
   await new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
@@ -39,6 +40,14 @@ async function api(path, { method = 'GET', body, token } = {}) {
   const data = await res.json();
   return { status: res.status, data };
 }
+
+test('convertPlaceholders transforms SQLite ? to Postgres $1..$n safely', () => {
+  const sql = "SELECT * FROM users WHERE email = ? AND status = 'ok?' AND role = ?";
+  assert.equal(
+    convertPlaceholders(sql),
+    "SELECT * FROM users WHERE email = $1 AND status = 'ok?' AND role = $2"
+  );
+});
 
 test('computeEqualSplits preserves exact total paise with remainder distribution', () => {
   const splits = computeEqualSplits(100000, ['u1', 'u2', 'u3']);

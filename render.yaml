@@ -5,10 +5,13 @@ services:
     plan: free
     buildCommand: npm install && npm run build
     startCommand: npm start
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
       - key: APP_SECRET
         generateValue: true
-      - key: DATA_DIR
-        value: /tmp/strikebusters-data
+      - key: SEED_DEMO
+        value: 'true'
+      - key: DATABASE_URL
+        sync: false

@@ -2,42 +2,163 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import pg from 'pg';
 import { hashPassword } from './auth.js';
 
-let dbInstance = null;
+const { Pool } = pg;
+
+let dbAdapter = null;
 
 export function getDb() {
-  if (!dbInstance) {
+  if (!dbAdapter) {
     throw new Error('Database not initialized. Call initDb() first.');
   }
-  return dbInstance;
+  return dbAdapter;
 }
 
-export function initDb(customPath) {
-  const dataDir = process.env.DATA_DIR || path.resolve(process.cwd(), 'data');
-  const dbPath = customPath || process.env.DB_PATH || path.join(dataDir, 'strikebusters.sqlite');
+/**
+ * Converts SQLite `?` positional placeholders outside single-quoted literals into Postgres `$1, $2...`.
+ */
+export function convertPlaceholders(sql) {
+  let out = '';
+  let idx = 1;
+  let inSingleQuote = false;
 
-  if (dbPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    if (ch === "'") {
+      if (inSingleQuote && sql[i + 1] === "'") {
+        out += "''";
+        i += 1;
+        continue;
+      }
+      inSingleQuote = !inSingleQuote;
+      out += ch;
+    } else if (ch === '?' && !inSingleQuote) {
+      out += `$${idx}`;
+      idx += 1;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function createSqliteAdapter(sqlite) {
+  const api = {
+    dialect: 'sqlite',
+    async all(sql, ...params) {
+      return sqlite.prepare(sql).all(...params);
+    },
+    async get(sql, ...params) {
+      return sqlite.prepare(sql).get(...params);
+    },
+    async run(sql, ...params) {
+      const info = sqlite.prepare(sql).run(...params);
+      return { changes: Number(info.changes || 0) };
+    },
+    async exec(sql) {
+      sqlite.exec(sql);
+    },
+    async transaction(fn) {
+      sqlite.exec('BEGIN');
+      try {
+        const res = await fn(api);
+        sqlite.exec('COMMIT');
+        return res;
+      } catch (err) {
+        sqlite.exec('ROLLBACK');
+        throw err;
+      }
+    },
+    async close() {
+      sqlite.close();
+    },
+  };
+  return api;
+}
+
+function createPgAdapter(pool) {
+  function wrapClient(client) {
+    return {
+      dialect: 'postgres',
+      async all(sql, ...params) {
+        const res = await client.query(convertPlaceholders(sql), params);
+        return res.rows;
+      },
+      async get(sql, ...params) {
+        const res = await client.query(convertPlaceholders(sql), params);
+        return res.rows[0];
+      },
+      async run(sql, ...params) {
+        const res = await client.query(convertPlaceholders(sql), params);
+        return { changes: Number(res.rowCount || 0) };
+      },
+      async exec(sql) {
+        await client.query(sql);
+      },
+    };
   }
 
-  const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA foreign_keys = ON;');
+  const root = wrapClient(pool);
+  return {
+    ...root,
+    async transaction(fn) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const res = await fn(wrapClient(client));
+        await client.query('COMMIT');
+        return res;
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+    async close() {
+      await pool.end();
+    },
+  };
+}
 
-  createSchema(db);
-  dbInstance = db;
+export async function initDb(options = {}) {
+  const opts = typeof options === 'string' ? { dbPath: options } : options || {};
+  const databaseUrl = opts.databaseUrl !== undefined ? opts.databaseUrl : process.env.DATABASE_URL;
+
+  if (databaseUrl && !opts.dbPath) {
+    const pool = new Pool({
+      connectionString: databaseUrl,
+      ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+    });
+    dbAdapter = createPgAdapter(pool);
+  } else {
+    const dataDir = process.env.DATA_DIR || path.resolve(process.cwd(), 'data');
+    const dbPath = opts.dbPath || process.env.DB_PATH || path.join(dataDir, 'strikebusters.sqlite');
+
+    if (dbPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    }
+
+    const sqlite = new DatabaseSync(dbPath);
+    sqlite.exec('PRAGMA journal_mode = WAL;');
+    sqlite.exec('PRAGMA foreign_keys = ON;');
+    dbAdapter = createSqliteAdapter(sqlite);
+  }
+
+  await createSchema(dbAdapter);
 
   if (process.env.SEED_DEMO !== 'false') {
-    seedInitialData(db);
-    ensureSeededFieldSetups(db);
+    await seedInitialData(dbAdapter);
+    await ensureSeededFieldSetups(dbAdapter);
   }
 
-  return db;
+  return dbAdapter;
 }
 
-function createSchema(db) {
-  db.exec(`
+async function createSchema(db) {
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS teams (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -243,38 +364,36 @@ function createSchema(db) {
     );
   `);
 
-  // Safe migrations for existing SQLite databases
-  const statCols = db
-    .prepare(`PRAGMA table_info(player_match_stats)`)
-    .all()
-    .map((c) => c.name);
-  const migrations = [
-    ['batting_chances', 'INTEGER NOT NULL DEFAULT 0'],
-    ['batting_chances_notes', "TEXT NOT NULL DEFAULT ''"],
-    ['wides', 'INTEGER NOT NULL DEFAULT 0'],
-    ['no_balls', 'INTEGER NOT NULL DEFAULT 0'],
-    ['misfields', 'INTEGER NOT NULL DEFAULT 0'],
-    ['catches_dropped', 'INTEGER NOT NULL DEFAULT 0'],
-    ['stump_misses', 'INTEGER NOT NULL DEFAULT 0'],
-  ];
-  for (const [col, def] of migrations) {
-    if (!statCols.includes(col)) {
-      db.exec(`ALTER TABLE player_match_stats ADD COLUMN ${col} ${def};`);
+  // Safe migrations for older SQLite databases
+  if (db.dialect === 'sqlite') {
+    const statCols = (await db.all('PRAGMA table_info(player_match_stats)')).map((c) => c.name);
+    const migrations = [
+      ['batting_chances', 'INTEGER NOT NULL DEFAULT 0'],
+      ['batting_chances_notes', "TEXT NOT NULL DEFAULT ''"],
+      ['wides', 'INTEGER NOT NULL DEFAULT 0'],
+      ['no_balls', 'INTEGER NOT NULL DEFAULT 0'],
+      ['misfields', 'INTEGER NOT NULL DEFAULT 0'],
+      ['catches_dropped', 'INTEGER NOT NULL DEFAULT 0'],
+      ['stump_misses', 'INTEGER NOT NULL DEFAULT 0'],
+    ];
+    for (const [col, def] of migrations) {
+      if (!statCols.includes(col)) {
+        await db.exec(`ALTER TABLE player_match_stats ADD COLUMN ${col} ${def};`);
+      }
     }
   }
 }
 
-function seedInitialData(db) {
-  const existingTeam = db.prepare('SELECT id FROM teams LIMIT 1').get();
+async function seedInitialData(db) {
+  const existingTeam = await db.get('SELECT id FROM teams LIMIT 1');
   if (existingTeam) return;
 
   const now = new Date().toISOString();
   const teamId = 'team_strikebusters';
 
-  db.prepare(`
-    INSERT INTO teams (id, name, slug, invite_code, currency, home_ground, description, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
+  await db.run(
+    `INSERT INTO teams (id, name, slug, invite_code, currency, home_ground, description, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     teamId,
     'StrikeBusters XI',
     'strikebusters-xi',
@@ -367,12 +486,10 @@ function seedInitialData(db) {
     },
   ];
 
-  const insertUser = db.prepare(`
-    INSERT INTO users (id, team_id, name, email, password_hash, role, batting_style, bowling_style, player_role, jersey_number, upi_id, phone, avatar_color, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
   for (const p of players) {
-    insertUser.run(
+    await db.run(
+      `INSERT INTO users (id, team_id, name, email, password_hash, role, batting_style, bowling_style, player_role, jersey_number, upi_id, phone, avatar_color, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       p.id,
       teamId,
       p.name,
@@ -390,14 +507,13 @@ function seedInitialData(db) {
     );
   }
 
-  // Seed matches & stats
   const match1Id = 'match_01';
   const match2Id = 'match_02';
-  const insertMatch = db.prepare(`
-    INSERT INTO matches (id, team_id, title, opponent, ground, match_date, format, overs_limit, team_score, opponent_score, result, margin, potm_user_id, notes, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  insertMatch.run(
+  const matchSql = `INSERT INTO matches (id, team_id, title, opponent, ground, match_date, format, overs_limit, team_score, opponent_score, result, margin, potm_user_id, notes, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+  await db.run(
+    matchSql,
     match1Id,
     teamId,
     'StrikeBusters XI vs Royal Challengers Turf',
@@ -415,7 +531,8 @@ function seedInitialData(db) {
     'usr_arjun',
     now
   );
-  insertMatch.run(
+  await db.run(
+    matchSql,
     match2Id,
     teamId,
     'StrikeBusters XI vs Metro Mavericks',
@@ -434,15 +551,6 @@ function seedInitialData(db) {
     now
   );
 
-  const insertStat = db.prepare(`
-    INSERT INTO player_match_stats (
-      id, match_id, user_id, runs, balls_faced, fours, sixes, not_out,
-      batting_chances, batting_chances_notes,
-      balls_bowled, runs_conceded, wickets, maidens, wides, no_balls,
-      catches, run_outs, stumpings, misfields, catches_dropped, stump_misses
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
   const seedStats = [
     ['stat_1', match1Id, 'usr_arjun', 64, 41, 7, 2, 0, 1, 'Dropped at deep mid-wicket on 42', 24, 28, 2, 0, 2, 0, 1, 0, 0, 0, 0, 0],
     ['stat_2', match1Id, 'usr_rohit', 48, 33, 6, 1, 0, 0, '', 0, 0, 0, 0, 0, 0, 2, 0, 0, 1, 0, 0],
@@ -457,19 +565,26 @@ function seedInitialData(db) {
     ['stat_11', match2Id, 'usr_vikram', 0, 0, 0, 0, 0, 0, '', 24, 30, 1, 0, 4, 2, 0, 0, 0, 0, 1, 0],
     ['stat_12', match2Id, 'usr_siddharth', 0, 0, 0, 0, 0, 0, '', 24, 22, 3, 1, 1, 0, 1, 0, 0, 0, 0, 0],
   ];
+
+  const statSql = `INSERT INTO player_match_stats (
+    id, match_id, user_id, runs, balls_faced, fours, sixes, not_out,
+    batting_chances, batting_chances_notes,
+    balls_bowled, runs_conceded, wickets, maidens, wides, no_balls,
+    catches, run_outs, stumpings, misfields, catches_dropped, stump_misses
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
   for (const s of seedStats) {
-    insertStat.run(...s);
+    await db.run(statSql, ...s);
   }
 
-  // Seed expenses & splits
   const exp1Id = 'exp_01';
   const exp2Id = 'exp_02';
   const exp3Id = 'exp_03';
-  const insertExpense = db.prepare(`
-    INSERT INTO expenses (id, team_id, title, category, amount_paise, paid_by, split_type, match_id, expense_date, notes, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  insertExpense.run(
+  const expSql = `INSERT INTO expenses (id, team_id, title, category, amount_paise, paid_by, split_type, match_id, expense_date, notes, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+  await db.run(
+    expSql,
     exp1Id,
     teamId,
     'HSR Turf Sunday Morning Slot',
@@ -483,7 +598,8 @@ function seedInitialData(db) {
     'usr_arjun',
     now
   );
-  insertExpense.run(
+  await db.run(
+    expSql,
     exp2Id,
     teamId,
     'SG Club Leather Balls (3x) + Grips',
@@ -497,7 +613,8 @@ function seedInitialData(db) {
     'usr_rohit',
     now
   );
-  insertExpense.run(
+  await db.run(
+    expSql,
     exp3Id,
     teamId,
     'Post-Match Chai, Poha & Hydration',
@@ -512,22 +629,33 @@ function seedInitialData(db) {
     now
   );
 
-  const insertSplit = db.prepare(`
-    INSERT INTO expense_splits (id, expense_id, user_id, amount_paise)
-    VALUES (?, ?, ?, ?)
-  `);
-  const allUserIds = players.map((p) => p.id);
-  for (const uid of allUserIds) {
-    insertSplit.run(crypto.randomUUID(), exp1Id, uid, 70000);
-    insertSplit.run(crypto.randomUUID(), exp2Id, uid, 30000);
-    insertSplit.run(crypto.randomUUID(), exp3Id, uid, 15000);
+  for (const p of players) {
+    await db.run(
+      `INSERT INTO expense_splits (id, expense_id, user_id, amount_paise) VALUES (?, ?, ?, ?)`,
+      crypto.randomUUID(),
+      exp1Id,
+      p.id,
+      70000
+    );
+    await db.run(
+      `INSERT INTO expense_splits (id, expense_id, user_id, amount_paise) VALUES (?, ?, ?, ?)`,
+      crypto.randomUUID(),
+      exp2Id,
+      p.id,
+      30000
+    );
+    await db.run(
+      `INSERT INTO expense_splits (id, expense_id, user_id, amount_paise) VALUES (?, ?, ?, ?)`,
+      crypto.randomUUID(),
+      exp3Id,
+      p.id,
+      15000
+    );
   }
 
-  // One settlement already made
-  db.prepare(`
-    INSERT INTO settlements (id, team_id, from_user_id, to_user_id, amount_paise, method, upi_ref, notes, status, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
+  await db.run(
+    `INSERT INTO settlements (id, team_id, from_user_id, to_user_id, amount_paise, method, upi_ref, notes, status, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     'settle_01',
     teamId,
     'usr_vikram',
@@ -541,12 +669,10 @@ function seedInitialData(db) {
     now
   );
 
-  // Seed upcoming match plan
   const planId = 'plan_next_sunday';
-  db.prepare(`
-    INSERT INTO match_plans (id, team_id, title, opponent, ground, match_datetime, format, estimated_cost_paise, fee_per_player_paise, strategy_notes, playing_xi_json, status, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
+  await db.run(
+    `INSERT INTO match_plans (id, team_id, title, opponent, ground, match_datetime, format, estimated_cost_paise, fee_per_player_paise, strategy_notes, playing_xi_json, status, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     planId,
     teamId,
     'Sunday T20 Clash vs Indiranagar Titans',
@@ -563,97 +689,125 @@ function seedInitialData(db) {
     now
   );
 
-  const insertRsvp = db.prepare(`
-    INSERT INTO match_rsvps (id, plan_id, user_id, status, note, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `);
-  insertRsvp.run(crypto.randomUUID(), planId, 'usr_arjun', 'in', 'Bringing kit bag + stumps', now);
-  insertRsvp.run(crypto.randomUUID(), planId, 'usr_rohit', 'in', 'Will reach by 6:45 AM', now);
-  insertRsvp.run(crypto.randomUUID(), planId, 'usr_kabir', 'in', 'Gloves ready', now);
-  insertRsvp.run(crypto.randomUUID(), planId, 'usr_vikram', 'maybe', 'Checking work shift tonight', now);
-  insertRsvp.run(crypto.randomUUID(), planId, 'usr_dev', 'in', 'In!', now);
-  insertRsvp.run(crypto.randomUUID(), planId, 'usr_siddharth', 'in', 'Bringing extra tennis & leather balls', now);
+  const rsvps = [
+    ['usr_arjun', 'in', 'Bringing kit bag + stumps'],
+    ['usr_rohit', 'in', 'Will reach by 6:45 AM'],
+    ['usr_kabir', 'in', 'Gloves ready'],
+    ['usr_vikram', 'maybe', 'Checking work shift tonight'],
+    ['usr_dev', 'in', 'In!'],
+    ['usr_siddharth', 'in', 'Bringing extra tennis & leather balls'],
+  ];
+  for (const [uid, st, note] of rsvps) {
+    await db.run(
+      `INSERT INTO match_rsvps (id, plan_id, user_id, status, note, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      crypto.randomUUID(),
+      planId,
+      uid,
+      st,
+      note,
+      now
+    );
+  }
 
-  const insertKit = db.prepare(`
-    INSERT INTO kit_checklist (id, team_id, plan_id, item_name, assigned_to, is_ready, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  insertKit.run('kit_1', teamId, planId, 'Team Kit Bag (3 Bats, Pads, Helmets)', 'usr_arjun', 1, now);
-  insertKit.run('kit_2', teamId, planId, '2x New Match Leather Balls', 'usr_siddharth', 1, now);
-  insertKit.run('kit_3', teamId, planId, 'Spring Stumps & Bails', 'usr_dev', 0, now);
-  insertKit.run('kit_4', teamId, planId, 'First-Aid Spray & Ice Pack', 'usr_kabir', 0, now);
+  const kits = [
+    ['kit_1', 'Team Kit Bag (3 Bats, Pads, Helmets)', 'usr_arjun', 1],
+    ['kit_2', '2x New Match Leather Balls', 'usr_siddharth', 1],
+    ['kit_3', 'Spring Stumps & Bails', 'usr_dev', 0],
+    ['kit_4', 'First-Aid Spray & Ice Pack', 'usr_kabir', 0],
+  ];
+  for (const [id, name, assigned, ready] of kits) {
+    await db.run(
+      `INSERT INTO kit_checklist (id, team_id, plan_id, item_name, assigned_to, is_ready, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      teamId,
+      planId,
+      name,
+      assigned,
+      ready,
+      now
+    );
+  }
 
-  // Seed poll
   const pollId = 'poll_01';
-  db.prepare(`
-    INSERT INTO polls (id, team_id, question, options_json, is_closed, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(
+  await db.run(
+    `INSERT INTO polls (id, team_id, question, options_json, is_closed, created_by, created_at)
+     VALUES (?, ?, ?, ?, 0, ?, ?)`,
     pollId,
     teamId,
     'Next weekend practice nets — which slot works best?',
-    JSON.stringify(['Saturday 7:00 AM @ Koramangala', 'Saturday 5:00 PM Floodlights', 'Sunday 6:30 AM Match Simulation']),
-    0,
+    JSON.stringify([
+      'Saturday 7:00 AM @ Koramangala',
+      'Saturday 5:00 PM Floodlights',
+      'Sunday 6:30 AM Match Simulation',
+    ]),
     'usr_arjun',
     now
   );
-  const insertVote = db.prepare(`
-    INSERT INTO poll_votes (id, poll_id, user_id, option_index, created_at)
-    VALUES (?, ?, ?, ?, ?)
-  `);
-  insertVote.run(crypto.randomUUID(), pollId, 'usr_arjun', 0, now);
-  insertVote.run(crypto.randomUUID(), pollId, 'usr_rohit', 0, now);
-  insertVote.run(crypto.randomUUID(), pollId, 'usr_kabir', 2, now);
-  insertVote.run(crypto.randomUUID(), pollId, 'usr_dev', 1, now);
 
-  // Seed discussions
-  const insertMsg = db.prepare(`
-    INSERT INTO messages (id, team_id, channel, user_id, body, is_pinned, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  insertMsg.run(
-    'msg_1',
-    teamId,
-    'general',
-    'usr_arjun',
-    'Great chase against Metro Mavericks yesterday boys! Let us lock RSVPs for Sunday vs Indiranagar Titans by Thursday night.',
-    1,
-    now
-  );
-  insertMsg.run(
-    'msg_2',
-    teamId,
-    'strategy',
-    'usr_rohit',
-    'Titans open with a left-arm pacer who swings it in. Let us take singles first 2 overs and target their 3rd bowler.',
-    1,
-    now
-  );
-  insertMsg.run(
-    'msg_3',
-    teamId,
-    'money-talk',
-    'usr_kabir',
-    'Added the ₹900 post-match refreshments split to Money Hub — check your UPI net balances whenever free!',
-    0,
-    now
-  );
-  insertMsg.run(
-    'msg_4',
-    teamId,
-    'match-day',
-    'usr_siddharth',
-    'Got 2 fresh match balls ready in my trunk for Sunday morning.',
-    0,
-    now
-  );
+  for (const [uid, idx] of [
+    ['usr_arjun', 0],
+    ['usr_rohit', 0],
+    ['usr_kabir', 2],
+    ['usr_dev', 1],
+  ]) {
+    await db.run(
+      `INSERT INTO poll_votes (id, poll_id, user_id, option_index, created_at) VALUES (?, ?, ?, ?, ?)`,
+      crypto.randomUUID(),
+      pollId,
+      uid,
+      idx,
+      now
+    );
+  }
 
-  // Seed team notes
-  const insertNote = db.prepare(`
-    INSERT INTO team_notes (id, team_id, title, category, content, updated_by, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  insertNote.run(
+  const msgs = [
+    [
+      'msg_1',
+      'general',
+      'usr_arjun',
+      'Great chase against Metro Mavericks yesterday boys! Let us lock RSVPs for Sunday vs Indiranagar Titans by Thursday night.',
+      1,
+    ],
+    [
+      'msg_2',
+      'strategy',
+      'usr_rohit',
+      'Titans open with a left-arm pacer who swings it in. Let us take singles first 2 overs and target their 3rd bowler.',
+      1,
+    ],
+    [
+      'msg_3',
+      'money-talk',
+      'usr_kabir',
+      'Added the ₹900 post-match refreshments split to Money Hub — check your UPI net balances whenever free!',
+      0,
+    ],
+    [
+      'msg_4',
+      'match-day',
+      'usr_siddharth',
+      'Got 2 fresh match balls ready in my trunk for Sunday morning.',
+      0,
+    ],
+  ];
+  for (const [id, ch, uid, body, pin] of msgs) {
+    await db.run(
+      `INSERT INTO messages (id, team_id, channel, user_id, body, is_pinned, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      teamId,
+      ch,
+      uid,
+      body,
+      pin,
+      now
+    );
+  }
+
+  await db.run(
+    `INSERT INTO team_notes (id, team_id, title, category, content, updated_by, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     'note_1',
     teamId,
     'Powerplay & Death Bowling Plan',
@@ -662,7 +816,9 @@ function seedInitialData(db) {
     'usr_arjun',
     now
   );
-  insertNote.run(
+  await db.run(
+    `INSERT INTO team_notes (id, team_id, title, category, content, updated_by, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
     'note_2',
     teamId,
     'Match Fee & Turf Cancellation Policy',
@@ -673,23 +829,16 @@ function seedInitialData(db) {
   );
 }
 
-function ensureSeededFieldSetups(db) {
-  const team = db.prepare('SELECT id FROM teams WHERE id = ?').get('team_strikebusters');
+async function ensureSeededFieldSetups(db) {
+  const team = await db.get('SELECT id FROM teams WHERE id = ?', 'team_strikebusters');
   if (!team) return;
-  const existingField = db
-    .prepare('SELECT id FROM field_setups WHERE team_id = ? LIMIT 1')
-    .get(team.id);
+  const existingField = await db.get(
+    'SELECT id FROM field_setups WHERE team_id = ? LIMIT 1',
+    team.id
+  );
   if (existingField) return;
 
   const now = new Date().toISOString();
-  const insertField = db.prepare(`
-    INSERT INTO field_setups (
-      id, team_id, name, phase, bowler_type, batter_hand, pitch_condition,
-      pitch_target_x, pitch_target_y, pitch_notes, positions_json, is_active, updated_by, updated_at
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
   const powerplayPositions = [
     { id: 'wk', role: 'wk', label: 'Keeper', x: 50, y: 27, player_id: 'usr_kabir', fixed: true },
     { id: 'bwl', role: 'bowler', label: 'Bowler', x: 50, y: 69, player_id: 'usr_vikram', fixed: true },
@@ -718,7 +867,13 @@ function ensureSeededFieldSetups(db) {
     { id: 'f9', role: 'fielder', label: 'Short Mid-wicket', x: 66, y: 54, player_id: null },
   ];
 
-  insertField.run(
+  const sql = `INSERT INTO field_setups (
+    id, team_id, name, phase, bowler_type, batter_hand, pitch_condition,
+    pitch_target_x, pitch_target_y, pitch_notes, positions_json, is_active, updated_by, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+  await db.run(
+    sql,
     'field_pp',
     team.id,
     'Powerplay Attack (2 Outside)',
@@ -735,7 +890,8 @@ function ensureSeededFieldSetups(db) {
     now
   );
 
-  insertField.run(
+  await db.run(
+    sql,
     'field_death',
     team.id,
     'Death Overs Wide Yorkers',

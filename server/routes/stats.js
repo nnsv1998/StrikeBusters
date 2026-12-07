@@ -13,9 +13,6 @@ function ballsToOvers(balls) {
   return `${whole}.${rem}`;
 }
 
-/**
- * Converts cricket overs notation (e.g. "3.4" or 3.4) into total balls bowled.
- */
 function oversInputToBalls(oversInput) {
   if (oversInput === undefined || oversInput === null || oversInput === '') return 0;
   const str = String(oversInput).trim();
@@ -26,17 +23,14 @@ function oversInputToBalls(oversInput) {
   return whole * 6 + rem;
 }
 
-function insertPlayerStats(db, matchId, playerStats, validUsers) {
+async function insertPlayerStats(tx, matchId, playerStats, validUsers) {
   if (!Array.isArray(playerStats)) return;
-  const insertStat = db.prepare(`
-    INSERT INTO player_match_stats (
-      id, match_id, user_id, runs, balls_faced, fours, sixes, not_out,
-      batting_chances, batting_chances_notes,
-      balls_bowled, runs_conceded, wickets, maidens, wides, no_balls,
-      catches, run_outs, stumpings, misfields, catches_dropped, stump_misses
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+  const sql = `INSERT INTO player_match_stats (
+    id, match_id, user_id, runs, balls_faced, fours, sixes, not_out,
+    batting_chances, batting_chances_notes,
+    balls_bowled, runs_conceded, wickets, maidens, wides, no_balls,
+    catches, run_outs, stumpings, misfields, catches_dropped, stump_misses
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
   for (const row of playerStats) {
     if (!row.user_id || !validUsers.has(row.user_id)) continue;
@@ -45,7 +39,8 @@ function insertPlayerStats(db, matchId, playerStats, validUsers) {
         ? Math.max(0, parseInt(row.balls_bowled, 10) || 0)
         : oversInputToBalls(row.overs_bowled);
 
-    insertStat.run(
+    await tx.run(
+      sql,
       crypto.randomUUID(),
       matchId,
       row.user_id,
@@ -72,29 +67,27 @@ function insertPlayerStats(db, matchId, playerStats, validUsers) {
   }
 }
 
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   const db = getDb();
   const teamId = req.user.team_id;
 
-  const matches = db
-    .prepare(
-      `SELECT m.*, u.name AS potm_name
-       FROM matches m
-       LEFT JOIN users u ON u.id = m.potm_user_id
-       WHERE m.team_id = ?
-       ORDER BY m.match_date DESC, m.created_at DESC`
-    )
-    .all(teamId);
+  const matches = await db.all(
+    `SELECT m.*, u.name AS potm_name
+     FROM matches m
+     LEFT JOIN users u ON u.id = m.potm_user_id
+     WHERE m.team_id = ?
+     ORDER BY m.match_date DESC, m.created_at DESC`,
+    teamId
+  );
 
-  const statRows = db
-    .prepare(
-      `SELECT pms.*, u.name AS player_name, u.player_role, u.avatar_color
-       FROM player_match_stats pms
-       JOIN matches m ON m.id = pms.match_id
-       JOIN users u ON u.id = pms.user_id
-       WHERE m.team_id = ?`
-    )
-    .all(teamId);
+  const statRows = await db.all(
+    `SELECT pms.*, u.name AS player_name, u.player_role, u.avatar_color
+     FROM player_match_stats pms
+     JOIN matches m ON m.id = pms.match_id
+     JOIN users u ON u.id = pms.user_id
+     WHERE m.team_id = ?`,
+    teamId
+  );
 
   const statsByMatch = new Map();
   for (const r of statRows) {
@@ -112,12 +105,11 @@ router.get('/', (req, res) => {
     player_stats: statsByMatch.get(m.id) || [],
   }));
 
-  const members = db
-    .prepare(
-      `SELECT id, name, player_role, batting_style, bowling_style, jersey_number, avatar_color
-       FROM users WHERE team_id = ? AND is_active = 1 ORDER BY name ASC`
-    )
-    .all(teamId);
+  const members = await db.all(
+    `SELECT id, name, player_role, batting_style, bowling_style, jersey_number, avatar_color
+     FROM users WHERE team_id = ? AND is_active = 1 ORDER BY name ASC`,
+    teamId
+  );
 
   const careerMap = new Map();
   for (const member of members) {
@@ -211,7 +203,10 @@ router.get('/', (req, res) => {
     c.no_balls += s.no_balls || 0;
 
     if (s.balls_bowled > 0) {
-      if (s.wickets > c.best_wickets || (s.wickets === c.best_wickets && s.runs_conceded < c.best_runs)) {
+      if (
+        s.wickets > c.best_wickets ||
+        (s.wickets === c.best_wickets && s.runs_conceded < c.best_runs)
+      ) {
         c.best_wickets = s.wickets;
         c.best_runs = s.runs_conceded;
       }
@@ -272,7 +267,7 @@ router.get('/', (req, res) => {
   });
 });
 
-router.post('/matches', (req, res) => {
+router.post('/matches', async (req, res) => {
   const {
     title,
     opponent,
@@ -295,9 +290,9 @@ router.post('/matches', (req, res) => {
 
   const db = getDb();
   const teamId = req.user.team_id;
-  const team = db.prepare('SELECT name FROM teams WHERE id = ?').get(teamId);
+  const team = await db.get('SELECT name FROM teams WHERE id = ?', teamId);
   const validUsers = new Set(
-    db.prepare('SELECT id FROM users WHERE team_id = ?').all(teamId).map((u) => u.id)
+    (await db.all('SELECT id FROM users WHERE team_id = ?', teamId)).map((u) => u.id)
   );
 
   const matchId = `match_${crypto.randomUUID().slice(0, 8)}`;
@@ -305,12 +300,10 @@ router.post('/matches', (req, res) => {
   const matchTitle = String(title || `${team.name} vs ${opponent}`).trim();
   const safePotm = potm_user_id && validUsers.has(potm_user_id) ? potm_user_id : null;
 
-  db.exec('BEGIN');
-  try {
-    db.prepare(`
-      INSERT INTO matches (id, team_id, title, opponent, ground, match_date, format, overs_limit, team_score, opponent_score, result, margin, potm_user_id, notes, created_by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+  await db.transaction(async (tx) => {
+    await tx.run(
+      `INSERT INTO matches (id, team_id, title, opponent, ground, match_date, format, overs_limit, team_score, opponent_score, result, margin, potm_user_id, notes, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       matchId,
       teamId,
       matchTitle,
@@ -329,22 +322,20 @@ router.post('/matches', (req, res) => {
       now
     );
 
-    insertPlayerStats(db, matchId, player_stats, validUsers);
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+    await insertPlayerStats(tx, matchId, player_stats, validUsers);
+  });
 
   broadcastToTeam(teamId, 'stats_updated', { match_id: matchId });
   res.status(201).json({ id: matchId });
 });
 
-router.patch('/matches/:id', (req, res) => {
+router.patch('/matches/:id', async (req, res) => {
   const db = getDb();
-  const match = db
-    .prepare('SELECT * FROM matches WHERE id = ? AND team_id = ?')
-    .get(req.params.id, req.user.team_id);
+  const match = await db.get(
+    'SELECT * FROM matches WHERE id = ? AND team_id = ?',
+    req.params.id,
+    req.user.team_id
+  );
 
   if (!match) {
     return res.status(404).json({ error: 'Match not found.' });
@@ -364,11 +355,12 @@ router.patch('/matches/:id', (req, res) => {
     player_stats,
   } = req.body || {};
 
-  const team = db.prepare('SELECT name FROM teams WHERE id = ?').get(req.user.team_id);
+  const team = await db.get('SELECT name FROM teams WHERE id = ?', req.user.team_id);
   const validUsers = new Set(
-    db.prepare('SELECT id FROM users WHERE team_id = ?').all(req.user.team_id).map((u) => u.id)
+    (await db.all('SELECT id FROM users WHERE team_id = ?', req.user.team_id)).map((u) => u.id)
   );
-  const nextOpponent = opponent !== undefined ? String(opponent).trim() || match.opponent : match.opponent;
+  const nextOpponent =
+    opponent !== undefined ? String(opponent).trim() || match.opponent : match.opponent;
   const safePotm =
     potm_user_id !== undefined
       ? potm_user_id && validUsers.has(potm_user_id)
@@ -376,13 +368,11 @@ router.patch('/matches/:id', (req, res) => {
         : null
       : match.potm_user_id;
 
-  db.exec('BEGIN');
-  try {
-    db.prepare(`
-      UPDATE matches
-      SET title = ?, opponent = ?, ground = ?, match_date = ?, format = ?, team_score = ?, opponent_score = ?, result = ?, margin = ?, potm_user_id = ?, notes = ?
-      WHERE id = ?
-    `).run(
+  await db.transaction(async (tx) => {
+    await tx.run(
+      `UPDATE matches
+       SET title = ?, opponent = ?, ground = ?, match_date = ?, format = ?, team_score = ?, opponent_score = ?, result = ?, margin = ?, potm_user_id = ?, notes = ?
+       WHERE id = ?`,
       `${team.name} vs ${nextOpponent}`,
       nextOpponent,
       ground !== undefined ? String(ground).trim() || match.ground : match.ground,
@@ -390,7 +380,9 @@ router.patch('/matches/:id', (req, res) => {
       format !== undefined ? String(format).trim() : match.format,
       team_score !== undefined ? String(team_score).trim() : match.team_score,
       opponent_score !== undefined ? String(opponent_score).trim() : match.opponent_score,
-      result !== undefined && ['won', 'lost', 'tied', 'no_result'].includes(result) ? result : match.result,
+      result !== undefined && ['won', 'lost', 'tied', 'no_result'].includes(result)
+        ? result
+        : match.result,
       margin !== undefined ? String(margin).trim() : match.margin,
       safePotm,
       notes !== undefined ? String(notes).trim() : match.notes,
@@ -398,25 +390,22 @@ router.patch('/matches/:id', (req, res) => {
     );
 
     if (Array.isArray(player_stats)) {
-      db.prepare('DELETE FROM player_match_stats WHERE match_id = ?').run(match.id);
-      insertPlayerStats(db, match.id, player_stats, validUsers);
+      await tx.run('DELETE FROM player_match_stats WHERE match_id = ?', match.id);
+      await insertPlayerStats(tx, match.id, player_stats, validUsers);
     }
-
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
+  });
 
   broadcastToTeam(req.user.team_id, 'stats_updated', { match_id: match.id });
   res.json({ ok: true });
 });
 
-router.delete('/matches/:id', (req, res) => {
+router.delete('/matches/:id', async (req, res) => {
   const db = getDb();
-  const match = db
-    .prepare('SELECT * FROM matches WHERE id = ? AND team_id = ?')
-    .get(req.params.id, req.user.team_id);
+  const match = await db.get(
+    'SELECT * FROM matches WHERE id = ? AND team_id = ?',
+    req.params.id,
+    req.user.team_id
+  );
 
   if (!match) {
     return res.status(404).json({ error: 'Match not found.' });
@@ -424,10 +413,12 @@ router.delete('/matches/:id', (req, res) => {
 
   const isLead = ['captain', 'admin'].includes(req.user.role);
   if (!isLead && match.created_by !== req.user.id) {
-    return res.status(403).json({ error: 'Only the match logger or captain/admin can delete this match.' });
+    return res
+      .status(403)
+      .json({ error: 'Only the match logger or captain/admin can delete this match.' });
   }
 
-  db.prepare('DELETE FROM matches WHERE id = ?').run(match.id);
+  await db.run('DELETE FROM matches WHERE id = ?', match.id);
   broadcastToTeam(req.user.team_id, 'stats_updated', { deleted_match_id: match.id });
   res.json({ ok: true });
 });

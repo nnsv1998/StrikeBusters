@@ -7,11 +7,11 @@ let wss = null;
 export function setupWebSocket(server) {
   wss = new WebSocketServer({ server, path: '/ws' });
 
-  wss.on('connection', (ws, req) => {
+  wss.on('connection', async (ws, req) => {
     try {
       const url = new URL(req.url, 'http://localhost');
       const token = url.searchParams.get('token') || '';
-      const user = authenticateUserFromToken(token);
+      const user = await authenticateUserFromToken(token);
 
       if (!user) {
         ws.close(4001, 'Unauthorized');
