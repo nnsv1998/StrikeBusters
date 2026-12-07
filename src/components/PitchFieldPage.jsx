@@ -130,8 +130,26 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
   const setups = fieldData?.setups || [];
   const activeSetup = setups.find((s) => s.is_active) || setups[0] || null;
 
+  function makeFallbackDraft() {
+    return {
+      id: null,
+      name: 'Powerplay Attack (2 Outside)',
+      phase: 'Powerplay (1-6)',
+      bowler_type: 'Right-Arm Fast',
+      batter_hand: 'RHB',
+      pitch_condition: 'Turf / Good Bounce',
+      pitch_target_x: 46,
+      pitch_target_y: 42,
+      pitch_notes: 'Hit top of off-stump on a 5-6m length.',
+      positions: PRESET_TEMPLATES.powerplay.positions.map((p) => ({ ...p, player_id: null })),
+      is_active: true,
+    };
+  }
+
   const [selectedSetupId, setSelectedSetupId] = useState(activeSetup?.id || null);
-  const [draft, setDraft] = useState(null);
+  const [draft, setDraft] = useState(() =>
+    activeSetup ? JSON.parse(JSON.stringify(activeSetup)) : makeFallbackDraft()
+  );
   const [selectedPosId, setSelectedPosId] = useState('f1');
   const [draggingId, setDraggingId] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -145,8 +163,18 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
   const memberMap = new Map(members.map((m) => [m.id, m]));
 
   useEffect(() => {
-    if (!setups.length) return;
-    const match = setups.find((s) => s.id === selectedSetupId) || setups.find((s) => s.is_active) || setups[0];
+    if (!fieldData) {
+      onRefresh?.().catch(() => {});
+      return;
+    }
+    if (!setups.length) {
+      setDraft((prev) => prev || makeFallbackDraft());
+      return;
+    }
+    const match =
+      setups.find((s) => s.id === selectedSetupId) ||
+      setups.find((s) => s.is_active) ||
+      setups[0];
     if (match) {
       setSelectedSetupId(match.id);
       setDraft(JSON.parse(JSON.stringify(match)));
@@ -248,8 +276,10 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
     setError('');
     setStatusMsg('');
     try {
-      await apiRequest(`/api/field/${draft.id}`, {
-        method: 'PATCH',
+      const endpoint = draft.id ? `/api/field/${draft.id}` : '/api/field';
+      const method = draft.id ? 'PATCH' : 'POST';
+      await apiRequest(endpoint, {
+        method,
         body: {
           name: draft.name,
           phase: draft.phase,
@@ -518,23 +548,29 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
 
               {/* 22-Yard Pitch Strip */}
               <rect
-                x="46.5"
-                y="31"
-                width="7"
-                height="34"
-                rx="0.6"
-                fill="#b45309"
-                fillOpacity="0.55"
+                x="46"
+                y="30.5"
+                width="8"
+                height="35"
+                rx="0.8"
+                fill="#d97706"
+                fillOpacity="0.65"
                 stroke="#fde68a"
-                strokeWidth="0.25"
-                strokeOpacity="0.5"
+                strokeWidth="0.35"
+                strokeOpacity="0.75"
               />
-              {/* Creases */}
-              <line x1="45" y1="34" x2="55" y2="34" stroke="#f8fafc" strokeWidth="0.35" />
-              <line x1="45" y1="62" x2="55" y2="62" stroke="#f8fafc" strokeWidth="0.35" />
-              {/* Stumps */}
-              <circle cx="50" cy="32.5" r="0.7" fill="#fef08a" />
-              <circle cx="50" cy="63.5" r="0.7" fill="#fef08a" />
+              {/* Bowling & Popping Creases */}
+              <line x1="44.2" y1="32.5" x2="55.8" y2="32.5" stroke="#f8fafc" strokeWidth="0.3" />
+              <line x1="44.2" y1="35" x2="55.8" y2="35" stroke="#f8fafc" strokeWidth="0.35" />
+              <line x1="44.2" y1="61" x2="55.8" y2="61" stroke="#f8fafc" strokeWidth="0.35" />
+              <line x1="44.2" y1="63.5" x2="55.8" y2="63.5" stroke="#f8fafc" strokeWidth="0.3" />
+              {/* Stumps (3 wickets each end) */}
+              <circle cx="49.2" cy="32.5" r="0.35" fill="#fef08a" />
+              <circle cx="50" cy="32.5" r="0.35" fill="#fef08a" />
+              <circle cx="50.8" cy="32.5" r="0.35" fill="#fef08a" />
+              <circle cx="49.2" cy="63.5" r="0.35" fill="#fef08a" />
+              <circle cx="50" cy="63.5" r="0.35" fill="#fef08a" />
+              <circle cx="50.8" cy="63.5" r="0.35" fill="#fef08a" />
 
               {/* Batter Marker */}
               <circle

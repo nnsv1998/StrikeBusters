@@ -34,9 +34,23 @@ function formatRow(row) {
   };
 }
 
+const DEFAULT_POSITIONS = [
+  { id: 'wk', role: 'wk', label: 'Keeper', x: 50, y: 27, player_id: null, fixed: true },
+  { id: 'bwl', role: 'bowler', label: 'Bowler', x: 50, y: 69, player_id: null, fixed: true },
+  { id: 'f1', role: 'fielder', label: '1st Slip', x: 43, y: 28, player_id: null },
+  { id: 'f2', role: 'fielder', label: 'Gully', x: 35, y: 33, player_id: null },
+  { id: 'f3', role: 'fielder', label: 'Backward Point', x: 27, y: 41, player_id: null },
+  { id: 'f4', role: 'fielder', label: 'Cover', x: 28, y: 55, player_id: null },
+  { id: 'f5', role: 'fielder', label: 'Mid-off', x: 39, y: 67, player_id: null },
+  { id: 'f6', role: 'fielder', label: 'Mid-on', x: 61, y: 67, player_id: null },
+  { id: 'f7', role: 'fielder', label: 'Mid-wicket', x: 70, y: 55, player_id: null },
+  { id: 'f8', role: 'fielder', label: 'Third Man', x: 24, y: 18, player_id: null },
+  { id: 'f9', role: 'fielder', label: 'Fine Leg', x: 74, y: 18, player_id: null },
+];
+
 router.get('/', (req, res) => {
   const db = getDb();
-  const rows = db
+  let rows = db
     .prepare(
       `SELECT fs.*, u.name AS updated_by_name
        FROM field_setups fs
@@ -45,6 +59,42 @@ router.get('/', (req, res) => {
        ORDER BY fs.is_active DESC, fs.updated_at DESC`
     )
     .all(req.user.team_id);
+
+  if (rows.length === 0) {
+    const id = `field_${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    db.prepare(`
+      INSERT INTO field_setups (
+        id, team_id, name, phase, bowler_type, batter_hand, pitch_condition,
+        pitch_target_x, pitch_target_y, pitch_notes, positions_json, is_active, updated_by, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    `).run(
+      id,
+      req.user.team_id,
+      'Powerplay Attack (2 Outside)',
+      'Powerplay (1-6)',
+      'Right-Arm Fast',
+      'RHB',
+      'Turf / Good Bounce',
+      46,
+      42,
+      'Hit top of off-stump on a 5-6m length. Keep slip & gully catching early.',
+      JSON.stringify(DEFAULT_POSITIONS),
+      req.user.id,
+      now
+    );
+
+    rows = db
+      .prepare(
+        `SELECT fs.*, u.name AS updated_by_name
+         FROM field_setups fs
+         LEFT JOIN users u ON u.id = fs.updated_by
+         WHERE fs.team_id = ?
+         ORDER BY fs.is_active DESC, fs.updated_at DESC`
+      )
+      .all(req.user.team_id);
+  }
 
   res.json({
     setups: rows.map(formatRow),
