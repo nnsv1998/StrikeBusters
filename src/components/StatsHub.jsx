@@ -704,7 +704,7 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
       {/* Log / Edit Match Modal */}
       {showMatchModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-slate-900 border border-slate-700 w-full sm:max-w-4xl rounded-t-2xl sm:rounded-2xl max-h-[92vh] overflow-y-auto p-5">
+          <div className="bg-slate-900 border border-slate-700 w-full sm:max-w-4xl rounded-t-2xl sm:rounded-2xl max-h-[92dvh] overflow-y-auto p-5">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-white">
                 {editingMatchId ? 'Edit Match & Scorecard' : 'Log Match & Detailed Prep Scorecard'}

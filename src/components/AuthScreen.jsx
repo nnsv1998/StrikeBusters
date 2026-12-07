@@ -87,10 +87,10 @@ export default function AuthScreen({ onAuthenticated }) {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-center px-4 pb-8 pt-[max(2rem,env(safe-area-inset-top))] relative overflow-hidden">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.18),_transparent_55%)]" />
+    <div className="min-h-[100dvh] bg-slate-950 text-slate-100 flex flex-col px-4 pb-8 pt-[max(2rem,env(safe-area-inset-top))] relative overflow-y-auto">
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.18),_transparent_55%)]" />
 
-      <div className="max-w-md w-full mx-auto relative z-10">
+      <div className="max-w-md w-full mx-auto my-auto relative z-10">
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 mb-3 shadow-lg shadow-emerald-950/50">
             <Trophy className="w-7 h-7" />

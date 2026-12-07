@@ -66,6 +66,30 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('overview');
   const [moreOpen, setMoreOpen] = useState(false);
   const [wsStatus, setWsStatus] = useState('connecting');
+  const [isTyping, setIsTyping] = useState(false);
+
+  useEffect(() => {
+    function onFocusIn(e) {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        setIsTyping(true);
+      }
+    }
+    function onFocusOut() {
+      setTimeout(() => {
+        const tag = document.activeElement?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+          setIsTyping(false);
+        }
+      }, 120);
+    }
+    window.addEventListener('focusin', onFocusIn);
+    window.addEventListener('focusout', onFocusOut);
+    return () => {
+      window.removeEventListener('focusin', onFocusIn);
+      window.removeEventListener('focusout', onFocusOut);
+    };
+  }, []);
 
   const [user, setUser] = useState(null);
   const [team, setTeam] = useState(null);
@@ -251,7 +275,7 @@ export default function App() {
   const isMoreActive = MOBILE_MORE.some((item) => item.id === activeTab);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col md:flex-row">
+    <div className="min-h-[100dvh] bg-slate-950 text-slate-100 flex flex-col md:flex-row">
       {/* Desktop Grouped Sidebar */}
       <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-slate-900/95 border-r border-slate-800 p-4 justify-between">
         <div className="space-y-5 overflow-y-auto pr-1">
@@ -362,7 +386,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 md:pl-64 pb-24 md:pb-8">
+      <main className={`flex-1 md:pl-64 md:pb-8 ${isTyping ? 'pb-4' : 'pb-24'}`}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
           {activeTab === 'overview' && (
             <Dashboard
@@ -465,40 +489,42 @@ export default function App() {
         </div>
       )}
 
-      {/* Clean 5-Slot Mobile Bottom Nav */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 backdrop-blur border-t border-slate-800 grid grid-cols-5 px-1 pt-1.5 pb-safe">
-        {MOBILE_PRIMARY.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => navigateTo(item.id)}
-              className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-medium transition ${
-                active ? 'text-emerald-400' : 'text-slate-400'
-              }`}
-            >
-              <Icon className={`w-5 h-5 mb-0.5 ${active ? 'text-emerald-400' : 'text-slate-400'}`} />
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => setMoreOpen(true)}
-          className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-medium transition ${
-            isMoreActive || moreOpen ? 'text-emerald-400' : 'text-slate-400'
-          }`}
-        >
-          <Grid2x2
-            className={`w-5 h-5 mb-0.5 ${
+      {/* Clean 5-Slot Mobile Bottom Nav (auto-hides while typing so keyboard has full room) */}
+      {!isTyping && (
+        <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 backdrop-blur border-t border-slate-800 grid grid-cols-5 px-1 pt-1.5 pb-safe">
+          {MOBILE_PRIMARY.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateTo(item.id)}
+                className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-medium transition ${
+                  active ? 'text-emerald-400' : 'text-slate-400'
+                }`}
+              >
+                <Icon className={`w-5 h-5 mb-0.5 ${active ? 'text-emerald-400' : 'text-slate-400'}`} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            className={`flex flex-col items-center justify-center py-1 rounded-lg text-[10px] font-medium transition ${
               isMoreActive || moreOpen ? 'text-emerald-400' : 'text-slate-400'
             }`}
-          />
-          <span>More</span>
-        </button>
-      </nav>
+          >
+            <Grid2x2
+              className={`w-5 h-5 mb-0.5 ${
+                isMoreActive || moreOpen ? 'text-emerald-400' : 'text-slate-400'
+              }`}
+            />
+            <span>More</span>
+          </button>
+        </nav>
+      )}
     </div>
   );
 }

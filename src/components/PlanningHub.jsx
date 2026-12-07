@@ -725,7 +725,7 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
       {/* Create Match Plan Modal */}
       {showPlanModal && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-slate-900 border border-slate-700 w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[90vh] overflow-y-auto p-5">
+          <div className="bg-slate-900 border border-slate-700 w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[90dvh] overflow-y-auto p-5">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-white">Schedule Match / Practice</h3>
               <button

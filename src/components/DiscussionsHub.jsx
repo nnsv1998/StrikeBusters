@@ -103,7 +103,7 @@ export default function DiscussionsHub({ user, onlineUserIds, messages, onRefres
       </div>
 
       {/* Chat Container */}
-      <div className="rounded-2xl bg-slate-900 border border-slate-800 flex flex-col h-[62vh] sm:h-[65vh]">
+      <div className="rounded-2xl bg-slate-900 border border-slate-800 flex flex-col h-[calc(100dvh-13.5rem)] min-h-[240px] sm:h-[65vh]">
         <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
           <div>
             <div className="text-sm font-semibold text-white">#{currentChannelMeta?.label}</div>
