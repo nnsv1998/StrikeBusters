@@ -1,0 +1,280 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import WebSocket from 'ws';
+import { createApp } from '../server/index.js';
+import { computeEqualSplits, simplifyDebts } from '../server/money.js';
+
+let server;
+let baseUrl;
+let wsBaseUrl;
+
+test.before(async () => {
+  process.env.SEED_DEMO = 'true';
+  const created = createApp({ dbPath: ':memory:' });
+  server = created.server;
+  await new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      baseUrl = `http://127.0.0.1:${addr.port}`;
+      wsBaseUrl = `ws://127.0.0.1:${addr.port}`;
+      resolve();
+    });
+  });
+});
+
+test.after(async () => {
+  if (server) {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+async function api(path, { method = 'GET', body, token } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json();
+  return { status: res.status, data };
+}
+
+test('computeEqualSplits preserves exact total paise with remainder distribution', () => {
+  const splits = computeEqualSplits(100000, ['u1', 'u2', 'u3']);
+  assert.equal(splits.length, 3);
+  const sum = splits.reduce((acc, s) => acc + s.amount_paise, 0);
+  assert.equal(sum, 100000);
+  assert.deepEqual(
+    splits.map((s) => s.amount_paise),
+    [33334, 33333, 33333]
+  );
+});
+
+test('simplifyDebts minimizes transfers and nets to zero', () => {
+  const transfers = simplifyDebts([
+    { user_id: 'a', name: 'A', upi_id: 'a@upi', net_paise: 150000 },
+    { user_id: 'b', name: 'B', upi_id: '', net_paise: -50000 },
+    { user_id: 'c', name: 'C', upi_id: '', net_paise: -100000 },
+  ]);
+  assert.equal(transfers.length, 2);
+  const totalMoved = transfers.reduce((s, t) => s + t.amount_paise, 0);
+  assert.equal(totalMoved, 150000);
+});
+
+test('end-to-end club creation, invite join, money split, stats, planning & WebSocket sync', async () => {
+  // 1. Register a brand new club
+  const reg = await api('/api/auth/register-team', {
+    method: 'POST',
+    body: {
+      team_name: 'Bangalore Challengers',
+      home_ground: 'Chinnaswamy Nets',
+      name: 'Kiran Captain',
+      email: 'kiran@challengers.in',
+      password: 'password123',
+      upi_id: 'kiran@okicici',
+    },
+  });
+  assert.equal(reg.status, 201);
+  assert.ok(reg.data.token);
+  assert.equal(reg.data.user.role, 'captain');
+  const inviteCode = reg.data.team.invite_code;
+
+  // 2. Second player joins using the invite code
+  const join = await api('/api/auth/join', {
+    method: 'POST',
+    body: {
+      invite_code: inviteCode,
+      name: 'Manish Bowler',
+      email: 'manish@challengers.in',
+      password: 'password123',
+      player_role: 'Bowler',
+      upi_id: 'manish@ybl',
+    },
+  });
+  assert.equal(join.status, 201);
+  assert.equal(join.data.user.role, 'player');
+  const captainToken = reg.data.token;
+  const playerToken = join.data.token;
+  const captainId = reg.data.user.id;
+  const playerId = join.data.user.id;
+
+  // 3. Connect WebSocket for player and listen for real-time chat broadcast
+  const ws = new WebSocket(`${wsBaseUrl}/ws?token=${encodeURIComponent(playerToken)}`);
+  const receivedEvents = [];
+  await new Promise((resolve, reject) => {
+    ws.on('open', resolve);
+    ws.on('error', reject);
+  });
+  ws.on('message', (raw) => {
+    receivedEvents.push(JSON.parse(raw.toString()));
+  });
+
+  // 4. Captain adds a ₹1000 equal split expense
+  const exp = await api('/api/money/expenses', {
+    method: 'POST',
+    token: captainToken,
+    body: {
+      title: 'Match Turf Booking',
+      category: 'ground',
+      amount_rupees: 1000,
+      paid_by: captainId,
+      split_type: 'equal',
+      participant_ids: [captainId, playerId],
+    },
+  });
+  assert.equal(exp.status, 201);
+
+  let moneyRes = await api('/api/money', { token: playerToken });
+  assert.equal(moneyRes.status, 200);
+  assert.equal(moneyRes.data.summary.total_spend_paise, 100000);
+  assert.equal(moneyRes.data.summary.suggested_transfers.length, 1);
+  assert.equal(moneyRes.data.summary.suggested_transfers[0].amount_paise, 50000);
+  assert.equal(moneyRes.data.summary.suggested_transfers[0].from_user_id, playerId);
+
+  // 5. Player settles ₹500 via UPI
+  const settle = await api('/api/money/settlements', {
+    method: 'POST',
+    token: playerToken,
+    body: {
+      from_user_id: playerId,
+      to_user_id: captainId,
+      amount_rupees: 500,
+      method: 'UPI',
+      upi_ref: 'UTR-998877',
+    },
+  });
+  assert.equal(settle.status, 201);
+
+  moneyRes = await api('/api/money', { token: captainToken });
+  assert.equal(moneyRes.data.summary.suggested_transfers.length, 0);
+
+  // 6. Log a cricket match and verify career leaderboard
+  const matchRes = await api('/api/stats/matches', {
+    method: 'POST',
+    token: captainToken,
+    body: {
+      opponent: 'South Zone XI',
+      ground: 'Chinnaswamy Nets',
+      match_date: '2026-12-07',
+      format: 'T20',
+      team_score: '165/5 (20.0 ov)',
+      opponent_score: '150/8 (20.0 ov)',
+      result: 'won',
+      margin: 'Won by 15 runs',
+      potm_user_id: captainId,
+      player_stats: [
+        {
+          user_id: captainId,
+          runs: 55,
+          balls_faced: 34,
+          fours: 6,
+          sixes: 2,
+          batting_chances: 2,
+          batting_chances_notes: 'Dropped on 18, stump miss on 44',
+          overs_bowled: '3.0',
+          runs_conceded: 24,
+          wickets: 1,
+          wides: 2,
+          no_balls: 1,
+          catches: 1,
+          misfields: 1,
+        },
+        {
+          user_id: playerId,
+          runs: 10,
+          balls_faced: 8,
+          fours: 1,
+          sixes: 0,
+          batting_chances: 0,
+          overs_bowled: '4.0',
+          runs_conceded: 22,
+          wickets: 3,
+          wides: 3,
+          no_balls: 0,
+          catches: 0,
+          catches_dropped: 1,
+          stump_misses: 1,
+        },
+      ],
+    },
+  });
+  assert.equal(matchRes.status, 201);
+
+  const statsRes = await api('/api/stats', { token: playerToken });
+  assert.equal(statsRes.status, 200);
+  assert.equal(statsRes.data.team_record.won, 1);
+  assert.equal(statsRes.data.team_prep.wides, 5);
+  assert.equal(statsRes.data.team_prep.no_balls, 1);
+  assert.equal(statsRes.data.team_prep.misfields, 1);
+  assert.equal(statsRes.data.team_prep.catches_dropped, 1);
+  assert.equal(statsRes.data.team_prep.stump_misses, 1);
+  assert.equal(statsRes.data.team_prep.batting_chances, 2);
+
+  const kiranStats = statsRes.data.leaderboard.find((p) => p.user_id === captainId);
+  const manishStats = statsRes.data.leaderboard.find((p) => p.user_id === playerId);
+  assert.equal(kiranStats.runs, 55);
+  assert.equal(kiranStats.batting_chances, 2);
+  assert.equal(kiranStats.misfields, 1);
+  assert.equal(manishStats.wickets, 3);
+  assert.equal(manishStats.overs_bowled, '4.0');
+  assert.equal(manishStats.catches_dropped, 1);
+  assert.equal(manishStats.stump_misses, 1);
+
+  // Edit match scorecard
+  const editMatchRes = await api(`/api/stats/matches/${matchRes.data.id}`, {
+    method: 'PATCH',
+    token: captainToken,
+    body: { margin: 'Won by 15 runs (revised)' },
+  });
+  assert.equal(editMatchRes.status, 200);
+
+  // 7. Create a match plan, RSVP, poll & vote
+  const planRes = await api('/api/planning/plans', {
+    method: 'POST',
+    token: captainToken,
+    body: {
+      title: 'Weekend Practice Clash',
+      ground: 'HSR Turf',
+      match_datetime: '2026-12-14T07:00',
+      fee_per_player_rupees: 400,
+    },
+  });
+  assert.equal(planRes.status, 201);
+
+  const rsvpRes = await api(`/api/planning/plans/${planRes.data.id}/rsvp`, {
+    method: 'POST',
+    token: playerToken,
+    body: { status: 'in', note: 'Bringing new balls' },
+  });
+  assert.equal(rsvpRes.status, 200);
+
+  const pollRes = await api('/api/planning/polls', {
+    method: 'POST',
+    token: captainToken,
+    body: { question: 'Kit color?', options: ['Green', 'Blue'] },
+  });
+  assert.equal(pollRes.status, 201);
+
+  const voteRes = await api(`/api/planning/polls/${pollRes.data.id}/vote`, {
+    method: 'POST',
+    token: playerToken,
+    body: { option_index: 0 },
+  });
+  assert.equal(voteRes.status, 200);
+
+  // 8. Post a discussion message and verify WebSocket delivery
+  const chatRes = await api('/api/planning/messages', {
+    method: 'POST',
+    token: captainToken,
+    body: { channel: 'strategy', body: 'Bowl yorkers at the death!' },
+  });
+  assert.equal(chatRes.status, 201);
+
+  await new Promise((r) => setTimeout(r, 100));
+  ws.close();
+
+  const chatEvent = receivedEvents.find((e) => e.type === 'chat_message');
+  assert.ok(chatEvent, 'Player WebSocket should receive real-time chat_message');
+  assert.equal(chatEvent.payload.message.body, 'Bowl yorkers at the death!');
+});

@@ -1,0 +1,358 @@
+import React, { useState } from 'react';
+import {
+  IndianRupee,
+  Calendar,
+  Trophy,
+  MessageSquare,
+  Copy,
+  Check,
+  ArrowUpRight,
+  MapPin,
+  Users,
+  Pin,
+} from 'lucide-react';
+import { formatINR, formatSignedINR, formatDateTime, timeAgo } from '../lib/format.js';
+
+export default function Dashboard({
+  user,
+  team,
+  members,
+  onlineUserIds,
+  money,
+  stats,
+  planning,
+  messages,
+  onNavigate,
+  onRsvp,
+}) {
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const myBalance =
+    money?.summary?.balances?.find((b) => b.user_id === user.id)?.net_paise || 0;
+
+  const nextPlan = planning?.plans?.find((p) => p.status !== 'completed' && p.status !== 'cancelled');
+  const myRsvp = nextPlan?.rsvps?.find((r) => r.user_id === user.id)?.status || '';
+  const inCount = nextPlan?.rsvps?.filter((r) => r.status === 'in').length || 0;
+
+  const topBatter = [...(stats?.leaderboard || [])].sort((a, b) => b.runs - a.runs)[0];
+  const topBowler = [...(stats?.leaderboard || [])].sort((a, b) => b.wickets - a.wickets)[0];
+  const latestMatch = stats?.matches?.[0];
+  const pinnedMessages = (messages || []).filter((m) => m.is_pinned).slice(0, 2);
+
+  function copyInvite() {
+    if (!team?.invite_code) return;
+    navigator.clipboard?.writeText(team.invite_code);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
+  }
+
+  return (
+    <div className="space-y-5">
+      {/* Hero Banner */}
+      <div className="rounded-2xl bg-gradient-to-br from-emerald-950/90 via-slate-900 to-slate-900 border border-emerald-500/25 p-5 sm:p-6 shadow-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-1.5">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                {onlineUserIds.length} online now
+              </span>
+              <span className="text-xs text-slate-400">
+                {members.length} squad members
+              </span>
+            </div>
+            <h2 className="text-xl sm:text-2xl font-bold text-white">{team?.name}</h2>
+            {team?.home_ground && (
+              <p className="text-xs sm:text-sm text-slate-300 flex items-center gap-1.5 mt-1">
+                <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                {team.home_ground}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={copyInvite}
+              className="inline-flex items-center gap-2 bg-slate-950/80 hover:bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs font-medium text-slate-200 transition cursor-pointer"
+            >
+              <span className="text-slate-400">Invite:</span>
+              <span className="font-mono font-bold text-emerald-300">{team?.invite_code}</span>
+              {copiedCode ? (
+                <Check className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 text-slate-400" />
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* KPI Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {/* Money KPI */}
+        <button
+          type="button"
+          onClick={() => onNavigate('money')}
+          className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+            <span>Your Net Balance</span>
+            <IndianRupee className="w-4 h-4 text-emerald-400" />
+          </div>
+          <div
+            className={`text-2xl font-bold ${
+              myBalance > 0
+                ? 'text-emerald-400'
+                : myBalance < 0
+                ? 'text-rose-400'
+                : 'text-slate-200'
+            }`}
+          >
+            {formatSignedINR(myBalance)}
+          </div>
+          <p className="text-xs text-slate-400 mt-1">
+            {myBalance > 0
+              ? 'Teammates owe you'
+              : myBalance < 0
+              ? 'Tap to settle via UPI'
+              : 'All settled up!'}
+          </p>
+        </button>
+
+        {/* Next Match KPI */}
+        <button
+          type="button"
+          onClick={() => onNavigate('planning')}
+          className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+            <span>Next Match Squad</span>
+            <Calendar className="w-4 h-4 text-sky-400" />
+          </div>
+          <div className="text-2xl font-bold text-white">
+            {nextPlan ? `${inCount} Confirmed` : 'No Plan Yet'}
+          </div>
+          <p className="text-xs text-slate-400 mt-1 truncate">
+            {nextPlan ? nextPlan.title : 'Tap to schedule a match'}
+          </p>
+        </button>
+
+        {/* Team Record KPI */}
+        <button
+          type="button"
+          onClick={() => onNavigate('stats')}
+          className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+            <span>Season Record</span>
+            <Trophy className="w-4 h-4 text-amber-400" />
+          </div>
+          <div className="text-2xl font-bold text-white">
+            {stats?.team_record?.won || 0}W - {stats?.team_record?.lost || 0}L
+          </div>
+          <p className="text-xs text-slate-400 mt-1">
+            {stats?.team_record?.win_pct || 0}% win rate ({stats?.team_record?.played || 0} matches)
+          </p>
+        </button>
+
+        {/* Total Club Spend KPI */}
+        <button
+          type="button"
+          onClick={() => onNavigate('money')}
+          className="text-left rounded-2xl bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-slate-700 p-4 transition cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+            <span>Total Club Expenses</span>
+            <Users className="w-4 h-4 text-violet-400" />
+          </div>
+          <div className="text-2xl font-bold text-white">
+            {formatINR(money?.summary?.total_spend_paise || 0)}
+          </div>
+          <p className="text-xs text-slate-400 mt-1">
+            {money?.expenses?.length || 0} shared expenses logged
+          </p>
+        </button>
+      </div>
+
+      {/* Main Two-Column Section */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Next Match Quick RSVP */}
+        <div className="lg:col-span-2 rounded-2xl bg-slate-900/90 border border-slate-800 p-5">
+          <div className="flex items-center justify-between mb-3">
+            <h3 className="font-semibold text-white flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-emerald-400" />
+              Upcoming Match &amp; Quick RSVP
+            </h3>
+            <button
+              type="button"
+              onClick={() => onNavigate('planning')}
+              className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+            >
+              Open Planner <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {nextPlan ? (
+            <div className="space-y-4">
+              <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+                      {nextPlan.format}
+                    </span>
+                    <h4 className="text-base sm:text-lg font-bold text-white mt-0.5">
+                      {nextPlan.title}
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {formatDateTime(nextPlan.match_datetime)} &middot; {nextPlan.ground}
+                    </p>
+                  </div>
+                  {nextPlan.fee_per_player_paise > 0 && (
+                    <div className="text-right">
+                      <span className="text-[11px] text-slate-400 block">Est. Fee / Player</span>
+                      <span className="text-sm font-bold text-amber-300">
+                        {formatINR(nextPlan.fee_per_player_paise)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {nextPlan.strategy_notes && (
+                  <p className="text-xs text-slate-300 mt-3 bg-slate-900/80 border border-slate-800 rounded-lg p-2.5">
+                    {nextPlan.strategy_notes}
+                  </p>
+                )}
+
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-slate-400 mr-1">Your status:</span>
+                  {[
+                    { id: 'in', label: 'IN', active: 'bg-emerald-500 text-slate-950 border-emerald-400' },
+                    { id: 'maybe', label: 'MAYBE', active: 'bg-amber-400 text-slate-950 border-amber-300' },
+                    { id: 'out', label: 'OUT', active: 'bg-rose-500 text-white border-rose-400' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onRsvp(nextPlan.id, opt.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                        myRsvp === opt.id
+                          ? opt.active
+                          : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {latestMatch && (
+                <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] text-slate-400">Latest Result</span>
+                    <div className="text-sm font-semibold text-white">{latestMatch.title}</div>
+                    <div className="text-xs text-slate-400">
+                      {latestMatch.team_score} vs {latestMatch.opponent_score}
+                    </div>
+                  </div>
+                  <span
+                    className={`self-start sm:self-center text-xs font-semibold px-2.5 py-1 rounded-full ${
+                      latestMatch.result === 'won'
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                    }`}
+                  >
+                    {latestMatch.margin || latestMatch.result.toUpperCase()}
+                  </span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-slate-400">
+              No upcoming matches planned yet. Head to Match Planning to create one!
+            </p>
+          )}
+        </div>
+
+        {/* Right Column: Season Leaders & Pinned Discussions */}
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-semibold text-sm text-white">Season Leaders</h3>
+              <button
+                type="button"
+                onClick={() => onNavigate('stats')}
+                className="text-xs text-emerald-400 hover:text-emerald-300 cursor-pointer"
+              >
+                Full Stats
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {topBatter && (
+                <div className="flex items-center justify-between bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+                  <div>
+                    <span className="text-[11px] text-amber-400 font-medium">Orange Cap (Runs)</span>
+                    <div className="text-sm font-semibold text-white">{topBatter.name}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-base font-bold text-white">{topBatter.runs}</div>
+                    <div className="text-[11px] text-slate-400">SR {topBatter.strike_rate}</div>
+                  </div>
+                </div>
+              )}
+              {topBowler && (
+                <div className="flex items-center justify-between bg-slate-950/70 border border-slate-800 rounded-xl p-2.5">
+                  <div>
+                    <span className="text-[11px] text-violet-400 font-medium">Purple Cap (Wickets)</span>
+                    <div className="text-sm font-semibold text-white">{topBowler.name}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-base font-bold text-white">{topBowler.wickets} wkts</div>
+                    <div className="text-[11px] text-slate-400">Econ {topBowler.economy}</div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-semibold text-sm text-white flex items-center gap-1.5">
+                <MessageSquare className="w-4 h-4 text-sky-400" />
+                Pinned Discussions
+              </h3>
+              <button
+                type="button"
+                onClick={() => onNavigate('discussions')}
+                className="text-xs text-emerald-400 hover:text-emerald-300 cursor-pointer"
+              >
+                Open Chat
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              {pinnedMessages.length === 0 ? (
+                <p className="text-xs text-slate-400">No pinned messages yet.</p>
+              ) : (
+                pinnedMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className="rounded-xl bg-slate-950/70 border border-slate-800 p-2.5"
+                  >
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                      <span className="font-medium text-emerald-300 flex items-center gap-1">
+                        <Pin className="w-3 h-3" /> #{msg.channel} &middot; {msg.user_name}
+                      </span>
+                      <span>{timeAgo(msg.created_at)}</span>
+                    </div>
+                    <p className="text-xs text-slate-200 line-clamp-3">{msg.body}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

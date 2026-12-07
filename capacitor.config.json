@@ -1,0 +1,9 @@
+{
+  "appId": "com.strikebusters.cricket",
+  "appName": "StrikeBusters",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  }
+}
