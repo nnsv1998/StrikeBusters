@@ -694,59 +694,111 @@ function tokenizeName(name) {
     .filter(Boolean);
 }
 
+function compactName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function scoreNameMatch(playerName, memberName) {
+  const pClean = String(playerName || '').toLowerCase().trim().replace(/\s+/g, ' ');
+  const mClean = String(memberName || '').toLowerCase().trim().replace(/\s+/g, ' ');
+  const pComp = compactName(playerName);
+  const mComp = compactName(memberName);
+  if (!pComp || !mComp) return 0;
+
+  // 1. Exact full name or exact space-stripped match ("nagasai" <-> "Naga sai")
+  if (pClean === mClean || pComp === mComp) {
+    return 100;
+  }
+
+  const pTokens = tokenizeName(playerName);
+  const mTokens = tokenizeName(memberName);
+  if (pTokens.length === 0 || mTokens.length === 0) return 0;
+
+  // 2. Leading multi-word join match (e.g. "Nagasai K" <-> "Naga Sai", or "Naga Sai Guduru" <-> "Nagasai")
+  if (mComp.length >= 5 && pTokens[0] === mComp) return 90;
+  if (pComp.length >= 5 && mTokens[0] === pComp) return 90;
+  if (mComp.length >= 5 && pTokens.length >= 2 && `${pTokens[0]}${pTokens[1]}` === mComp) return 90;
+  if (pComp.length >= 5 && mTokens.length >= 2 && `${mTokens[0]}${mTokens[1]}` === pComp) return 90;
+
+  // 3. Reversed or subset multi-token match (all significant tokens of shorter name present in longer)
+  const pSig = pTokens.filter((t) => t.length >= 3);
+  const mSig = mTokens.filter((t) => t.length >= 3);
+  if (pSig.length >= 2 && mSig.length >= 2) {
+    const shorter = pSig.length <= mSig.length ? pSig : mSig;
+    const longerSet = new Set(pSig.length <= mSig.length ? mSig : pSig);
+    if (shorter.every((t) => longerSet.has(t))) {
+      return 80;
+    }
+  }
+
+  // 4. Exact first-name match (>= 4 chars) without substring prefix guesses (so "Ravi" never matches "Ravindra")
+  const pFirst = pTokens[0];
+  const mFirst = mTokens[0];
+  if (pFirst && mFirst && pFirst.length >= 4 && pFirst === mFirst) {
+    return 60;
+  }
+
+  return 0;
+}
+
 /**
- * Matches extracted scorecard player names to squad members:
- * 1. Exact full-name match
- * 2. Unique first-name match (e.g. "Gopi guduru" -> "Gopi Krishna" if no other Gopi in squad)
- * 3. Unique shared name token (>= 3 chars) across any position (e.g. "K Gopi" -> "Gopi Krishna")
- * 4. Unique prefix match (>= 4 chars) on a token
+ * Matches extracted scorecard player names to squad members with strict 1-to-1 best-match scoring:
+ * - Prevents false prefix matches (e.g. "Ravi" will NOT match "Ravindra Bhaskar")
+ * - Matches space variations cleanly (e.g. "nagasai" <-> "Naga sai")
+ * - Prevents common tokens (like "Sai") from matching unrelated players when multiple candidates exist
  */
 export function matchPlayersToSquad(extractedPlayers, squadMembers) {
-  return extractedPlayers.map((p) => {
-    const clean = p.player_name.toLowerCase().trim();
-    const pTokens = tokenizeName(p.player_name);
-    const pFirst = pTokens[0] || '';
+  const candidates = [];
 
-    // 1. Exact full name match
-    let matched = squadMembers.find((m) => m.name.toLowerCase().trim() === clean);
+  extractedPlayers.forEach((p, pIdx) => {
+    squadMembers.forEach((m) => {
+      const score = scoreNameMatch(p.player_name, m.name);
+      if (score > 0) {
+        candidates.push({ pIdx, member: m, score });
+      }
+    });
+  });
 
-    // 2. Unique first-token match (e.g. "Gopi guduru" -> "Gopi Krishna")
-    if (!matched && pFirst.length >= 3) {
-      const firstMatches = squadMembers.filter((m) => {
-        const mTokens = tokenizeName(m.name);
-        return mTokens.includes(pFirst);
-      });
-      if (firstMatches.length === 1) {
-        matched = firstMatches[0];
+  // Sort highest score first so exact/compact matches always win over fuzzy first-name matches
+  candidates.sort((a, b) => b.score - a.score);
+
+  const assignedByPlayer = new Map();
+  const usedMemberIds = new Set();
+
+  for (const cand of candidates) {
+    if (assignedByPlayer.has(cand.pIdx) || usedMemberIds.has(cand.member.id)) {
+      continue;
+    }
+
+    // For fuzzy matches (score < 80), skip if tied with another squad member or another extracted player
+    if (cand.score < 80) {
+      const memberTie = candidates.some(
+        (other) =>
+          other.pIdx === cand.pIdx &&
+          other.member.id !== cand.member.id &&
+          !usedMemberIds.has(other.member.id) &&
+          other.score >= cand.score
+      );
+      const playerTie = candidates.some(
+        (other) =>
+          other.member.id === cand.member.id &&
+          other.pIdx !== cand.pIdx &&
+          !assignedByPlayer.has(other.pIdx) &&
+          other.score >= cand.score
+      );
+      if (memberTie || playerTie) {
+        continue;
       }
     }
 
-    // 3. Unique shared token match (>= 3 chars) at any position (handles reversed/short names)
-    if (!matched) {
-      const sigTokens = pTokens.filter((t) => t.length >= 3);
-      for (const tok of sigTokens) {
-        const tokMatches = squadMembers.filter((m) => tokenizeName(m.name).includes(tok));
-        if (tokMatches.length === 1) {
-          matched = tokMatches[0];
-          break;
-        }
-      }
-    }
+    assignedByPlayer.set(cand.pIdx, cand.member);
+    usedMemberIds.add(cand.member.id);
+  }
 
-    // 4. Unique prefix match (>= 4 chars)
-    if (!matched) {
-      const longTokens = pTokens.filter((t) => t.length >= 4);
-      for (const tok of longTokens) {
-        const prefixMatches = squadMembers.filter((m) =>
-          tokenizeName(m.name).some((mt) => mt.length >= 4 && (mt.startsWith(tok) || tok.startsWith(mt)))
-        );
-        if (prefixMatches.length === 1) {
-          matched = prefixMatches[0];
-          break;
-        }
-      }
-    }
-
+  return extractedPlayers.map((p, idx) => {
+    const matched = assignedByPlayer.get(idx) || null;
     return {
       ...p,
       matched_user_id: matched ? matched.id : null,

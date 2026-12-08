@@ -170,6 +170,24 @@ test('parseCricHeroesHtml and parseScorecardText extract match and player stats'
   assert.equal(pdfParsed.players[0].sixes, 1);
   assert.equal(pdfParsed.players[1].overs_bowled, '4.0');
   assert.equal(pdfParsed.players[1].wickets, 2);
+
+  // Strict matching regressions: nagasai <-> Naga sai, no false Sai matches, Ravi != Ravindra Bhaskar
+  const regressionMatch = matchPlayersToSquad(
+    [
+      { player_name: 'nagasai', runs: 42 },
+      { player_name: 'Sai Kiran', runs: 18 },
+      { player_name: 'Venkat Sai', runs: 9 },
+      { player_name: 'Ravi', runs: 25 },
+    ],
+    [
+      { id: 'u_naga', name: 'Naga sai' },
+      { id: 'u_ravindra', name: 'Ravindra Bhaskar' },
+    ]
+  );
+  assert.equal(regressionMatch[0].matched_user_id, 'u_naga');
+  assert.equal(regressionMatch[1].matched_user_id, null);
+  assert.equal(regressionMatch[2].matched_user_id, null);
+  assert.equal(regressionMatch[3].matched_user_id, null);
 });
 
 test('getPersonalizedCoachPlan tailors skills and exercises by role and bowling style', () => {
