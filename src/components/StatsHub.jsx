@@ -12,6 +12,7 @@ import {
   Target,
   Link2,
   Sparkles,
+  ExternalLink,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { formatShortDate } from '../lib/format.js';
@@ -1271,8 +1272,19 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
               </div>
             )}
             {chWarning && (
-              <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-300">
-                {chWarning}
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-200 space-y-2">
+                <div>{chWarning}</div>
+                {(chPreview?.resolved_url || chUrl.trim()) && (
+                  <a
+                    href={chPreview?.resolved_url || chUrl.trim()}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-semibold px-3 py-1.5 rounded-lg"
+                  >
+                    Open Match in CricHeroes to Copy Scorecard
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )}
               </div>
             )}
 

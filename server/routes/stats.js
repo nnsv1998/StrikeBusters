@@ -532,6 +532,7 @@ router.post('/parse-cricheroes', async (req, res) => {
     };
     if (textParsed.players.length > 0) {
       parsed.players = textParsed.players;
+      urlWarning = '';
     }
   }
 
@@ -559,6 +560,7 @@ router.post('/parse-cricheroes', async (req, res) => {
 
   res.json({
     warning: urlWarning,
+    resolved_url: resolvedUrl,
     match: {
       opponent,
       ground: parsed.meta.ground || '',
