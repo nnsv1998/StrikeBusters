@@ -1,13 +1,20 @@
 import React, { useState } from 'react';
 import { Trophy, Users, ShieldCheck, ArrowRight, KeyRound, Sparkles, Server } from 'lucide-react';
-import { apiRequest, getServerUrl, setServerUrl, isNativeApp } from '../lib/api.js';
+import {
+  apiRequest,
+  getServerUrl,
+  setServerUrl,
+  DEFAULT_CLOUD_SERVER_URL,
+} from '../lib/api.js';
 
 export default function AuthScreen({ onAuthenticated }) {
   const [mode, setMode] = useState('login'); // 'login' | 'join' | 'create'
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [showServerConfig, setShowServerConfig] = useState(() => isNativeApp() && !getServerUrl());
-  const [serverInput, setServerInput] = useState(() => getServerUrl());
+  const [showServerConfig, setShowServerConfig] = useState(false);
+  const [serverInput, setServerInput] = useState(
+    () => getServerUrl() || DEFAULT_CLOUD_SERVER_URL
+  );
   const [serverSaved, setServerSaved] = useState('');
 
   const [email, setEmail] = useState('');
@@ -22,9 +29,6 @@ export default function AuthScreen({ onAuthenticated }) {
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
-    if (serverInput.trim()) {
-      setServerUrl(serverInput);
-    }
     setLoading(true);
     try {
       let data;
@@ -323,36 +327,48 @@ export default function AuthScreen({ onAuthenticated }) {
             >
               <span className="flex items-center gap-1.5">
                 <Server className="w-3.5 h-3.5 text-emerald-400" />
-                Server Connection {getServerUrl() ? '(Custom)' : '(Default)'}
+                Server: {getServerUrl() || (typeof window !== 'undefined' ? window.location.host : 'Auto')}
               </span>
-              <span>{showServerConfig ? 'Hide' : 'Configure'}</span>
+              <span>{showServerConfig ? 'Hide' : 'Change'}</span>
             </button>
 
             {showServerConfig && (
               <div className="mt-2.5 space-y-2">
                 <p className="text-[11px] text-slate-400">
-                  For the Android/iOS app, enter your club server URL (e.g. your Cloudflare tunnel
-                  or cloud URL). Leave blank on browser.
+                  Connected automatically to your StrikeBusters cloud server. Only change if hosting
+                  somewhere else.
                 </p>
                 <div className="flex gap-2">
                   <input
                     type="url"
                     value={serverInput}
                     onChange={(e) => setServerInput(e.target.value)}
-                    placeholder="https://your-club-url.trycloudflare.com"
+                    placeholder={DEFAULT_CLOUD_SERVER_URL}
                     className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
                   />
                   <button
                     type="button"
                     onClick={() => {
                       const saved = setServerUrl(serverInput);
-                      setServerInput(saved);
-                      setServerSaved(saved ? 'Saved!' : 'Cleared (Same-Origin)');
+                      setServerInput(saved || DEFAULT_CLOUD_SERVER_URL);
+                      setServerSaved(saved ? 'Saved!' : 'Using default server');
                       setTimeout(() => setServerSaved(''), 2000);
                     }}
                     className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium text-white cursor-pointer"
                   >
                     Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setServerUrl('');
+                      setServerInput(DEFAULT_CLOUD_SERVER_URL);
+                      setServerSaved('Reset to default');
+                      setTimeout(() => setServerSaved(''), 2000);
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:bg-slate-800 text-xs text-slate-300 cursor-pointer"
+                  >
+                    Reset
                   </button>
                 </div>
                 {serverSaved && <div className="text-[11px] text-emerald-400">{serverSaved}</div>}

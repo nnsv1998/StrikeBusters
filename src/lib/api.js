@@ -1,5 +1,6 @@
 const TOKEN_KEY = 'sb_auth_token';
 const SERVER_URL_KEY = 'sb_server_url';
+export const DEFAULT_CLOUD_SERVER_URL = 'https://strikebusters-cricket-app.onrender.com';
 
 export function isNativeApp() {
   return Boolean(
@@ -22,6 +23,12 @@ export function getServerUrl() {
   if (saved) return normalizeServerUrl(saved);
   const envUrl = import.meta.env.VITE_API_URL || '';
   if (envUrl) return normalizeServerUrl(envUrl);
+  if (isNativeApp() && typeof window !== 'undefined') {
+    const origin = window.location.origin || '';
+    if (origin.startsWith('capacitor://') || origin === 'http://localhost' || origin === 'https://localhost') {
+      return DEFAULT_CLOUD_SERVER_URL;
+    }
+  }
   return '';
 }
 
