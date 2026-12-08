@@ -6,6 +6,7 @@ const EXACT_ALLOWED_HOSTS = new Set([
   'cricheroes.com',
   'cricheroes.in',
   'crhero.link',
+  'chshare.link',
   'crich.in',
   'cricheroes.page.link',
   'cricheroes.app.link',
@@ -22,6 +23,7 @@ export function isAllowedCricHeroesHost(hostname) {
     h.endsWith('.cricheroes.com') ||
     h.endsWith('.cricheroes.in') ||
     h.endsWith('.crhero.link') ||
+    h.endsWith('.chshare.link') ||
     h.endsWith('.crich.in')
   );
 }
@@ -57,9 +59,9 @@ export function extractCricHeroesUrl(rawInput) {
     if (isValidCricHeroesUrl(cleaned)) return cleaned;
   }
 
-  // 2. Fallback for bare domain links pasted without protocol (e.g. crhero.link/abc or cricheroes.in/...)
+  // 2. Fallback for bare domain links pasted without protocol (e.g. chshare.link/..., crhero.link/abc, cricheroes.in/...)
   const bareMatch = text.match(
-    /(?:^|\s)((?:[\w-]+\.)?(?:cricheroes\.(?:com|in)|crhero\.link|crich\.in|cricheroes\.(?:page|app)\.link|cricheroes\.onelink\.me)(?:\/[^\s<>"']*)?)/i
+    /(?:^|\s)((?:[\w-]+\.)?(?:cricheroes\.(?:com|in)|crhero\.link|chshare\.link|crich\.in|cricheroes\.(?:page|app)\.link|cricheroes\.onelink\.me)(?:\/[^\s<>"']*)?)/i
   );
   if (bareMatch) {
     const cleaned = `https://${cleanCandidate(bareMatch[1])}`;
@@ -70,7 +72,23 @@ export function extractCricHeroesUrl(rawInput) {
 }
 
 function findHtmlRedirectUrl(html, currentUrl) {
+  let nextDataLinkUrl = null;
+  const ndMatch = html.match(
+    /<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i
+  );
+  if (ndMatch) {
+    try {
+      const ndJson = JSON.parse(ndMatch[1]);
+      nextDataLinkUrl = ndJson?.props?.pageProps?.link_data?.url || null;
+    } catch {
+      // Ignore malformed __NEXT_DATA__
+    }
+  }
+
   const candidates = [
+    nextDataLinkUrl,
+    html.match(/<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']/i)?.[1],
+    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:url["']/i)?.[1],
     html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=([^"'\s>]+)/i)?.[1],
     html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1],
     html.match(/window\.location(?:\.href)?\s*=\s*["']([^"']+)["']/i)?.[1],
@@ -137,6 +155,7 @@ export async function fetchCricHeroesPage(startUrl) {
       const currentHost = new URL(currentUrl).hostname.toLowerCase();
       const isShortHost =
         currentHost.includes('crhero.link') ||
+        currentHost.includes('chshare.link') ||
         currentHost.includes('crich.in') ||
         currentHost.includes('page.link') ||
         currentHost.includes('app.link') ||
@@ -324,15 +343,24 @@ export function parseCricHeroesHtml(html, sourceUrl = '') {
     notes: sourceUrl ? `Imported from ${sourceUrl}` : '',
   };
 
-  // Extract from URL slug if available (e.g. /scorecard/12345/team-a-vs-team-b)
+  // Extract from URL slug if available (e.g. /scorecard/12345/individual/team-a-vs-team-b)
   if (sourceUrl) {
-    const slugMatch = sourceUrl.match(/\/(?:scorecard|match)\/\d+\/([^/?#]+)/i);
-    if (slugMatch) {
-      const vsParts = slugMatch[1].replace(/-/g, ' ').split(/\bvs\b/i);
-      if (vsParts.length === 2) {
-        meta.teamA = vsParts[0].trim();
-        meta.teamB = vsParts[1].trim();
+    try {
+      const pathSegments = new URL(sourceUrl).pathname.split('/').filter(Boolean);
+      const vsSegment = [...pathSegments].reverse().find((seg) => /-vs-/i.test(seg));
+      if (vsSegment) {
+        const vsParts = decodeURIComponent(vsSegment).replace(/-/g, ' ').split(/\bvs\b/i);
+        if (vsParts.length >= 2) {
+          const toTitle = (s) =>
+            s
+              .trim()
+              .replace(/\b\w/g, (c) => c.toUpperCase());
+          meta.teamA = toTitle(vsParts[0]);
+          meta.teamB = toTitle(vsParts.slice(1).join(' vs '));
+        }
       }
+    } catch {
+      // Ignore malformed sourceUrl
     }
   }
 

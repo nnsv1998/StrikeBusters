@@ -481,7 +481,7 @@ router.post('/parse-cricheroes', async (req, res) => {
     if (!resolvedUrl) {
       return res.status(400).json({
         error:
-          'Please enter a valid CricHeroes link (cricheroes.com, cricheroes.in, crhero.link, crich.in, or WhatsApp share text with the link).',
+          'Please enter a valid CricHeroes link (chshare.link, crhero.link, cricheroes.in, cricheroes.com, or WhatsApp share text with the link).',
       });
     }
 

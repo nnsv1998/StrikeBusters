@@ -1262,7 +1262,7 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
                   type="text"
                   value={chUrl}
                   onChange={(e) => setChUrl(e.target.value)}
-                  placeholder="https://crhero.link/... or https://cricheroes.com/scorecard/..."
+                  placeholder="https://chshare.link/... or https://cricheroes.in/scorecard/..."
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
                 />
               </div>

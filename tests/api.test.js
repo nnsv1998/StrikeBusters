@@ -96,11 +96,23 @@ test('parseCricHeroesHtml and parseScorecardText extract match and player stats'
     extractCricHeroesUrl('cricheroes.in/scorecard/9988/strikebusters-vs-lions'),
     'https://cricheroes.in/scorecard/9988/strikebusters-vs-lions'
   );
+  assert.equal(isValidCricHeroesUrl('https://chshare.link/scorecard/hAy93h'), true);
+  assert.equal(
+    extractCricHeroesUrl('https://chshare.link/scorecard/hAy93h'),
+    'https://chshare.link/scorecard/hAy93h'
+  );
   assert.equal(isValidCricHeroesUrl('https://m.cricheroes.com/match/123'), true);
   assert.equal(isValidCricHeroesUrl('https://cricheroes.page.link/xyz'), true);
   assert.equal(isValidCricHeroesUrl('https://crich.in/score123'), true);
   assert.equal(extractCricHeroesUrl('https://cricheroes.com.evil.com/scorecard/123'), null);
   assert.equal(extractCricHeroesUrl('http://127.0.0.1:3000/secret'), null);
+
+  const nestedSlugParsed = parseCricHeroesHtml(
+    '<html><head><title>CricHeroes</title></head><body></body></html>',
+    'https://cricheroes.in/scorecard/28593565/individual/vikings-of-guntur-vs-strike-busters'
+  );
+  assert.equal(nestedSlugParsed.meta.teamA, 'Vikings Of Guntur');
+  assert.equal(nestedSlugParsed.meta.teamB, 'Strike Busters');
 });
 
 test('convertPlaceholders transforms SQLite ? to Postgres $1..$n safely', () => {
