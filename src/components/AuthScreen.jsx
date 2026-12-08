@@ -117,7 +117,8 @@ export default function AuthScreen({ onAuthenticated }) {
   }
 
   return (
-    <div className="min-h-[100dvh] bg-transparent text-slate-100 flex flex-col px-4 pb-8 pt-[max(2rem,env(safe-area-inset-top))] relative z-10 overflow-y-auto">
+    <div className="min-h-[100dvh] bg-[#070b14] text-slate-100 flex flex-col px-4 pb-8 pt-[max(2rem,env(safe-area-inset-top))] relative overflow-y-auto">
+      <div className="pointer-events-none fixed inset-x-0 top-0 h-80 bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.12),_transparent_70%)]" />
       <div className="max-w-md w-full mx-auto my-auto relative z-10">
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 mb-3 shadow-lg shadow-emerald-950/50">
@@ -133,7 +134,7 @@ export default function AuthScreen({ onAuthenticated }) {
 
         <CricketLegendsStrip />
 
-        <div className="bg-slate-900/75 backdrop-blur-md border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-2xl">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-2xl">
           <div className="grid grid-cols-3 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 mb-5">
             {[
               { id: 'login', label: 'Sign In' },

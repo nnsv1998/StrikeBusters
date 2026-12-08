@@ -18,7 +18,6 @@ import { apiRequest, getToken, setToken, isNativeApp } from './lib/api.js';
 import { createTeamSocket } from './lib/ws.js';
 import { initials } from './lib/format.js';
 import AuthScreen from './components/AuthScreen.jsx';
-import LegendsBackdrop from './components/LegendsBackdrop.jsx';
 import Dashboard from './components/Dashboard.jsx';
 import MoneyHub from './components/MoneyHub.jsx';
 import StatsHub from './components/StatsHub.jsx';
@@ -312,7 +311,6 @@ export default function App() {
   if (!token || !user) {
     return (
       <div className="min-h-[100dvh] bg-slate-950 relative">
-        <LegendsBackdrop variant="login" />
         {apkUpdate && (
           <div className="relative z-20 bg-amber-500/15 border-b border-amber-500/30 px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-200">
             <span className="font-medium">
@@ -345,10 +343,10 @@ export default function App() {
   const isMoreActive = MOBILE_MORE.some((item) => item.id === activeTab);
 
   return (
-    <div className="min-h-[100dvh] bg-slate-950 text-slate-100 flex flex-col md:flex-row relative">
-      <LegendsBackdrop variant="app" />
+    <div className="min-h-[100dvh] bg-[#070b14] text-slate-100 flex flex-col md:flex-row relative">
+      <div className="pointer-events-none fixed inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.09),_transparent_70%)]" />
       {/* Desktop Grouped Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 z-20 bg-slate-900/90 backdrop-blur-md border-r border-slate-800 p-4 justify-between">
+      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 z-20 bg-slate-900 border-r border-slate-800/90 p-4 justify-between">
         <div className="space-y-5 overflow-y-auto pr-1">
           <div className="flex items-center gap-3 px-2">
             <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
