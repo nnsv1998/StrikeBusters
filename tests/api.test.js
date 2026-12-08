@@ -150,18 +150,26 @@ test('parseCricHeroesHtml and parseScorecardText extract match and player stats'
   ]);
   assert.equal(ambiguousSquadMatch[0].matched_user_id, null);
 
-  // OCR artifact cleanup (pipe separators, c./b. dots, 4.O overs, dash bowling)
-  const ocrText = `
+  // CricHeroes PDF table text (with team header, scorelines, 6-col batting with 0s+SR)
+  const pdfText = `
+    Vikings Of Guntur vs Strike Busters
+    158/6 (20.0 Ov) 162/4 (18.4 Ov)
+    Strike Busters won by 6 wickets
     Batting
-    Ravi Verma | c. Kiran b. Arjun | 38 | 24 | 4 | 1 | 158.33
+    Ravi Verma c. Kiran b. Arjun 38 24 4 1 10 158.33
     Bowling
-    Kiran Nair 4.O-0-26-2
+    Kiran Nair 4.0 0 26 2 6.50 1 0
   `;
-  const ocrParsed = parseScorecardText(ocrText);
-  assert.equal(ocrParsed.players.length, 2);
-  assert.equal(ocrParsed.players[0].runs, 38);
-  assert.equal(ocrParsed.players[1].overs_bowled, '4.0');
-  assert.equal(ocrParsed.players[1].wickets, 2);
+  const pdfParsed = parseScorecardText(pdfText);
+  assert.equal(pdfParsed.meta.teamA, 'Vikings Of Guntur');
+  assert.equal(pdfParsed.meta.teamB, 'Strike Busters');
+  assert.equal(pdfParsed.meta.scoreA, '158/6 (20.0 Ov)');
+  assert.equal(pdfParsed.meta.scoreB, '162/4 (18.4 Ov)');
+  assert.equal(pdfParsed.players.length, 2);
+  assert.equal(pdfParsed.players[0].runs, 38);
+  assert.equal(pdfParsed.players[0].sixes, 1);
+  assert.equal(pdfParsed.players[1].overs_bowled, '4.0');
+  assert.equal(pdfParsed.players[1].wickets, 2);
 });
 
 test('getPersonalizedCoachPlan tailors skills and exercises by role and bowling style', () => {

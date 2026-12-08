@@ -466,6 +466,8 @@ export function parseScorecardText(rawText) {
     ground: '',
     match_date: new Date().toISOString().slice(0, 10),
     format: 'T20',
+    teamA: '',
+    teamB: '',
     scoreA: '',
     scoreB: '',
     margin: '',
@@ -519,10 +521,17 @@ export function parseScorecardText(rawText) {
       continue;
     }
 
-    // Match summary hints
+    // Match summary hints (e.g. "Vikings Of Guntur vs Strike Busters" and scores like "165/5 (20.0)")
     const vsLine = line.match(/^(.+?)\s+vs\s+(.+)$/i);
-    if (vsLine && !meta.opponent) {
-      meta.opponent = vsLine[2].trim();
+    if (vsLine && !meta.teamA && line.length < 90) {
+      meta.teamA = vsLine[1].trim();
+      meta.teamB = vsLine[2].replace(/[-|•].*$/, '').trim();
+      if (!meta.opponent) meta.opponent = meta.teamB;
+    }
+    const scorePair = [...line.matchAll(/(\d+\/\d+\s*\([^)]+\))/g)].map((m) => m[1]);
+    for (const sc of scorePair) {
+      if (!meta.scoreA) meta.scoreA = sc;
+      else if (!meta.scoreB && sc !== meta.scoreA) meta.scoreB = sc;
     }
     const wonLine = line.match(/(.+?\bwon by\b.+)/i);
     if (wonLine && !meta.margin) {
@@ -614,9 +623,9 @@ export function parseScorecardText(rawText) {
       continue;
     }
 
-    // Single-line row ending with 4..7 stat numbers (supports dismissal text in middle!)
+    // Single-line row ending with 4..7 stat numbers (supports dismissal text in middle & 6-col batting with 0s + SR!)
     const rowTail = line.match(
-      /^(.+?)\s+(\d+(?:\.[0-5])?)\s+(\d{1,3})\s+(\d{1,3})\s+(\d{1,2})(?:\s+(\d+(?:\.\d+)?))?(?:\s+(\d{1,2}))?(?:\s+(\d{1,2}))?$/
+      /^(.+?)\s+(\d+(?:\.[0-5])?)\s+(\d{1,3})\s+(\d{1,3})\s+(\d{1,2})(?:\s+(\d+(?:\.\d+)?))?(?:\s+(\d+(?:\.\d+)?))?(?:\s+(\d+(?:\.\d+)?))?$/
     );
     if (rowTail && /[A-Za-z]{2,}/.test(rowTail[1])) {
       flushPendingNums();

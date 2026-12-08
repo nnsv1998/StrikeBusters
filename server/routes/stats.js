@@ -527,6 +527,10 @@ router.post('/parse-cricheroes', async (req, res) => {
     const textParsed = parseScorecardText(trimmedText);
     parsed.meta = {
       ...parsed.meta,
+      teamA: textParsed.meta.teamA || parsed.meta.teamA,
+      teamB: textParsed.meta.teamB || parsed.meta.teamB,
+      scoreA: textParsed.meta.scoreA || parsed.meta.scoreA,
+      scoreB: textParsed.meta.scoreB || parsed.meta.scoreB,
       opponent: textParsed.meta.opponent || parsed.meta.opponent,
       margin: textParsed.meta.margin || parsed.meta.margin,
     };

@@ -13,11 +13,11 @@ import {
   Link2,
   Sparkles,
   ExternalLink,
-  Camera,
+  FileText,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { formatShortDate } from '../lib/format.js';
-import { extractTextFromScorecardPhotos } from '../lib/scorecardOcr.js';
+import { extractTextFromScorecardPdf } from '../lib/scorecardPdf.js';
 
 export default function StatsHub({ user, members, stats, onRefresh }) {
   const [subTab, setSubTab] = useState('leaderboard'); // 'leaderboard' | 'matches'
@@ -31,8 +31,8 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
   const [chLoading, setChLoading] = useState(false);
   const [chWarning, setChWarning] = useState('');
   const [chPreview, setChPreview] = useState(null);
-  const [ocrProgress, setOcrProgress] = useState(0);
-  const [ocrBusy, setOcrBusy] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState(0);
+  const [pdfBusy, setPdfBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -265,34 +265,33 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
     }
   }
 
-  async function handleScorecardPhotos(e) {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  async function handleScorecardPdf(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
     setError('');
     setChWarning('');
-    setOcrBusy(true);
-    setOcrProgress(5);
+    setPdfBusy(true);
+    setPdfProgress(10);
     try {
-      const ocrText = await extractTextFromScorecardPhotos(files, (pct) => setOcrProgress(pct));
-      const combined = chText.trim() ? `${chText.trim()}\n\n${ocrText}` : ocrText;
-      setChText(combined);
-      if (combined.trim()) {
-        setChLoading(true);
-        const res = await apiRequest('/api/stats/parse-cricheroes', {
-          method: 'POST',
-          body: { url: chUrl, raw_text: combined },
-        });
-        setChWarning(res.warning || '');
-        setChPreview(res);
-      } else {
-        setError('Could not read clear scorecard text from this photo. Try a closer/clearer screenshot.');
+      const pdfText = await extractTextFromScorecardPdf(file, (pct) => setPdfProgress(pct));
+      if (!pdfText.trim()) {
+        setError('This PDF does not contain readable scorecard text. Try copying & pasting the text below.');
+        return;
       }
+      setChText(pdfText);
+      setChLoading(true);
+      const res = await apiRequest('/api/stats/parse-cricheroes', {
+        method: 'POST',
+        body: { url: chUrl, raw_text: pdfText },
+      });
+      setChWarning(res.warning || '');
+      setChPreview(res);
     } catch (err) {
-      setError(err.message || 'Could not scan photo.');
+      setError(err.message || 'Could not read PDF scorecard.');
     } finally {
-      setOcrBusy(false);
+      setPdfBusy(false);
       setChLoading(false);
-      setOcrProgress(0);
+      setPdfProgress(0);
       e.target.value = '';
     }
   }
@@ -1329,31 +1328,30 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-semibold text-sky-300 flex items-center gap-1.5">
-                      <Camera className="w-4 h-4" />
-                      Upload Scorecard Photo / Screenshot (Fastest!)
+                      <FileText className="w-4 h-4" />
+                      Upload CricHeroes Scorecard PDF (Recommended!)
                     </div>
                     <p className="text-[11px] text-slate-400 mt-0.5">
-                      Pick 1 or more screenshots of Batting &amp; Bowling scorecards — auto-scans numbers &amp; matches names.
+                      Download the scorecard PDF from CricHeroes &amp; upload it here — extracts exact stats &amp; matches squad names.
                     </p>
                   </div>
                   <label className="shrink-0 inline-flex items-center justify-center gap-1.5 bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-semibold px-3 py-2 rounded-xl cursor-pointer">
-                    <Camera className="w-3.5 h-3.5" />
-                    {ocrBusy ? `Scanning ${ocrProgress}%` : 'Choose Photo(s)'}
+                    <FileText className="w-3.5 h-3.5" />
+                    {pdfBusy ? `Reading PDF ${pdfProgress}%` : 'Choose PDF'}
                     <input
                       type="file"
-                      accept="image/*"
-                      multiple
-                      disabled={ocrBusy}
-                      onChange={handleScorecardPhotos}
+                      accept=".pdf,application/pdf"
+                      disabled={pdfBusy}
+                      onChange={handleScorecardPdf}
                       className="hidden"
                     />
                   </label>
                 </div>
-                {ocrBusy && (
+                {pdfBusy && (
                   <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
                     <div
                       className="h-full bg-sky-400 transition-all duration-200"
-                      style={{ width: `${ocrProgress}%` }}
+                      style={{ width: `${pdfProgress}%` }}
                     />
                   </div>
                 )}
