@@ -486,7 +486,7 @@ export default function Dashboard({
           </div>
           <button
             type="button"
-            onClick={() => onNavigate('squad')}
+            onClick={() => onNavigate('coach')}
             className="self-start sm:self-auto text-xs font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
           >
             Full Routine &amp; Checklist <ArrowUpRight className="w-3.5 h-3.5" />

@@ -12,6 +12,7 @@ import {
   Grid2x2,
   X,
   Download,
+  Dumbbell,
 } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
 import { apiRequest, getToken, setToken, isNativeApp } from './lib/api.js';
@@ -25,6 +26,7 @@ import PlanningHub from './components/PlanningHub.jsx';
 import DiscussionsHub from './components/DiscussionsHub.jsx';
 import SquadProfile from './components/SquadProfile.jsx';
 import PitchFieldPage from './components/PitchFieldPage.jsx';
+import CoachPage from './components/CoachPage.jsx';
 
 const SIDEBAR_GROUPS = [
   {
@@ -37,6 +39,7 @@ const SIDEBAR_GROUPS = [
       { id: 'field', label: 'Pitch & Field', icon: Compass },
       { id: 'planning', label: 'Match Planning', icon: Calendar },
       { id: 'stats', label: 'Cricket Stats', icon: Trophy },
+      { id: 'coach', label: 'Skills & Fitness', icon: Dumbbell },
     ],
   },
   {
@@ -57,6 +60,7 @@ const MOBILE_PRIMARY = [
 ];
 
 const MOBILE_MORE = [
+  { id: 'coach', label: 'Coaching Skills & Daily Fitness', icon: Dumbbell },
   { id: 'planning', label: 'Match Planning, XI & Polls', icon: Calendar },
   { id: 'discussions', label: 'Live Discussions', icon: MessageSquare },
   { id: 'squad', label: 'Squad, Invites & Profile', icon: Users },
@@ -543,11 +547,18 @@ export default function App() {
               user={user}
               team={team}
               members={members}
-              stats={stats}
               pendingResets={pendingResets}
               onlineUserIds={onlineUserIds}
               onRefreshAll={() => fetchAllData(token)}
               onLogout={handleLogout}
+            />
+          )}
+
+          {activeTab === 'coach' && (
+            <CoachPage
+              user={user}
+              stats={stats}
+              onRefreshAll={() => fetchAllData(token)}
             />
           )}
         </div>
