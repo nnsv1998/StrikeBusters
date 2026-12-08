@@ -36,12 +36,6 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Cache Android debug keystore for in-place updates
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
-
       - name: Cache Gradle dependencies
         uses: actions/cache@v4
         with:
