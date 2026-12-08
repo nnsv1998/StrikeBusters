@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Trophy, Users, ShieldCheck, ArrowRight, KeyRound, Sparkles, Server } from 'lucide-react';
+import CricketLegendsStrip from './CricketLegendsStrip.jsx';
 import {
   apiRequest,
   getServerUrl,
@@ -131,6 +132,8 @@ export default function AuthScreen({ onAuthenticated }) {
             Live splits &amp; UPI settlements, match stats, XI planning &amp; squad chat.
           </p>
         </div>
+
+        <CricketLegendsStrip />
 
         <div className="bg-slate-900/90 backdrop-blur border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-2xl">
           <div className="grid grid-cols-3 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 mb-5">
