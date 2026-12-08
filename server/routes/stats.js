@@ -3,6 +3,12 @@ import crypto from 'node:crypto';
 import { getDb } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { broadcastToTeam } from '../ws.js';
+import {
+  isValidCricHeroesUrl,
+  parseCricHeroesHtml,
+  parseScorecardText,
+  matchPlayersToSquad,
+} from '../cricheroes.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -234,6 +240,15 @@ router.get('/', async (req, res) => {
       (c.catches + c.run_outs + c.stumpings) * 10 +
       c.potm_awards * 25;
 
+    const badges = [];
+    if (c.fifties > 0) badges.push('Half-Centurion');
+    if (c.best_wickets >= 3) badges.push('3-Fer Hunter');
+    if (c.sixes >= 3) badges.push('Six Machine');
+    if (c.clean_innings >= 1 && c.runs >= 30) badges.push('Clean Knock');
+    if (c.catches + c.run_outs + c.stumpings >= 2 && fielding_errors === 0) badges.push('Safe Hands');
+    if (c.balls_bowled >= 18 && extras_conceded <= 1) badges.push('Line Master');
+    if (c.potm_awards > 0) badges.push('POTM Winner');
+
     return {
       ...c,
       batting_avg,
@@ -245,6 +260,7 @@ router.get('/', async (req, res) => {
       extras_conceded,
       fielding_errors,
       mvp_points,
+      badges,
     };
   });
 
@@ -421,6 +437,130 @@ router.delete('/matches/:id', async (req, res) => {
   await db.run('DELETE FROM matches WHERE id = ?', match.id);
   broadcastToTeam(req.user.team_id, 'stats_updated', { deleted_match_id: match.id });
   res.json({ ok: true });
+});
+
+router.post('/parse-cricheroes', async (req, res) => {
+  const { url = '', raw_text = '' } = req.body || {};
+  const trimmedUrl = String(url || '').trim();
+  const trimmedText = String(raw_text || '').trim();
+
+  if (!trimmedUrl && !trimmedText) {
+    return res
+      .status(400)
+      .json({ error: 'Paste a CricHeroes scorecard link or scorecard text.' });
+  }
+
+  const db = getDb();
+  const team = await db.get('SELECT name FROM teams WHERE id = ?', req.user.team_id);
+  const members = await db.all(
+    'SELECT id, name, player_role FROM users WHERE team_id = ? AND is_active = 1',
+    req.user.team_id
+  );
+
+  let parsed = {
+    meta: {
+      opponent: '',
+      ground: '',
+      match_date: new Date().toISOString().slice(0, 10),
+      format: 'T20',
+      teamA: '',
+      teamB: '',
+      scoreA: '',
+      scoreB: '',
+      margin: '',
+      notes: '',
+    },
+    players: [],
+  };
+  let urlWarning = '';
+
+  if (trimmedUrl) {
+    if (!isValidCricHeroesUrl(trimmedUrl)) {
+      return res.status(400).json({
+        error: 'Please enter a valid CricHeroes link (cricheroes.com or cricheroes.in).',
+      });
+    }
+
+    try {
+      const resp = await fetch(trimmedUrl, {
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml',
+        },
+      });
+      const html = await resp.text();
+      if (
+        resp.status === 403 ||
+        html.includes('cf-browser-verification') ||
+        html.includes('Just a moment')
+      ) {
+        urlWarning =
+          'CricHeroes blocked automated link reading for this match—paste the scorecard text below to extract all players instantly.';
+      } else if (!resp.ok) {
+        urlWarning = `CricHeroes returned HTTP ${resp.status}. You can paste the scorecard text below instead.`;
+      } else {
+        parsed = parseCricHeroesHtml(html, trimmedUrl);
+        if (parsed.players.length === 0) {
+          urlWarning =
+            'Loaded match details from the link, but CricHeroes loads player tables dynamically—if players are missing, paste the scorecard text below.';
+        }
+      }
+    } catch (err) {
+      urlWarning = `Could not fetch CricHeroes link (${err.message}). Paste the scorecard text below instead.`;
+    }
+  }
+
+  if (trimmedText) {
+    const textParsed = parseScorecardText(trimmedText);
+    parsed.meta = {
+      ...parsed.meta,
+      opponent: textParsed.meta.opponent || parsed.meta.opponent,
+      margin: textParsed.meta.margin || parsed.meta.margin,
+    };
+    if (textParsed.players.length > 0) {
+      parsed.players = textParsed.players;
+    }
+  }
+
+  // Determine opponent & scores relative to our team name
+  const ourLower = (team?.name || '').toLowerCase();
+  const teamA = parsed.meta.teamA || '';
+  const teamB = parsed.meta.teamB || '';
+  let opponent = parsed.meta.opponent || teamB || teamA || '';
+  let team_score = parsed.meta.scoreA || '';
+  let opponent_score = parsed.meta.scoreB || '';
+
+  if (teamA && teamB && ourLower) {
+    const aMatchesUs = teamA.toLowerCase().includes(ourLower.split(' ')[0]);
+    const bMatchesUs = teamB.toLowerCase().includes(ourLower.split(' ')[0]);
+    if (bMatchesUs && !aMatchesUs) {
+      opponent = teamA;
+      team_score = parsed.meta.scoreB || '';
+      opponent_score = parsed.meta.scoreA || '';
+    } else {
+      opponent = teamB;
+    }
+  }
+
+  const matchedPlayers = matchPlayersToSquad(parsed.players, members);
+
+  res.json({
+    warning: urlWarning,
+    match: {
+      opponent,
+      ground: parsed.meta.ground || '',
+      match_date: parsed.meta.match_date || new Date().toISOString().slice(0, 10),
+      format: parsed.meta.format || 'T20',
+      team_score,
+      opponent_score,
+      result: /won/i.test(parsed.meta.margin) ? 'won' : 'won',
+      margin: parsed.meta.margin || '',
+      notes: parsed.meta.notes || (trimmedUrl ? `CricHeroes: ${trimmedUrl}` : ''),
+    },
+    extracted_players: matchedPlayers,
+  });
 });
 
 export default router;

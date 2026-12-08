@@ -1,0 +1,366 @@
+/**
+ * Safe parser for CricHeroes scorecard URLs and copied CricHeroes scorecard text.
+ */
+
+const ALLOWED_HOSTS = new Set([
+  'cricheroes.com',
+  'www.cricheroes.com',
+  'cricheroes.in',
+  'www.cricheroes.in',
+]);
+
+export function isValidCricHeroesUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    return (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())
+    );
+  } catch {
+    return false;
+  }
+}
+
+function unescapeNextFChunk(chunk) {
+  return chunk
+    .replace(/\\"/g, '"')
+    .replace(/\\\\/g, '\\')
+    .replace(/\\n/g, '\n');
+}
+
+function extractBalancedJsonObjects(text) {
+  const results = [];
+  const markers = [
+    '"matchDetails":',
+    '"scorecard":',
+    '"teamA":',
+    '"team_a":',
+    '"batting":',
+  ];
+
+  for (const marker of markers) {
+    let startIdx = text.indexOf(marker);
+    while (startIdx !== -1) {
+      const braceStart = text.indexOf('{', startIdx);
+      if (braceStart !== -1) {
+        let depth = 0;
+        let inStr = false;
+        let escaped = false;
+        for (let i = braceStart; i < Math.min(text.length, braceStart + 250000); i += 1) {
+          const ch = text[i];
+          if (escaped) {
+            escaped = false;
+            continue;
+          }
+          if (ch === '\\' && inStr) {
+            escaped = true;
+            continue;
+          }
+          if (ch === '"') {
+            inStr = !inStr;
+            continue;
+          }
+          if (!inStr) {
+            if (ch === '{') depth += 1;
+            else if (ch === '}') {
+              depth -= 1;
+              if (depth === 0) {
+                try {
+                  results.push(JSON.parse(text.slice(braceStart, i + 1)));
+                } catch {
+                  // Ignore malformed partial object
+                }
+                break;
+              }
+            }
+          }
+        }
+      }
+      startIdx = text.indexOf(marker, startIdx + marker.length);
+    }
+  }
+  return results;
+}
+
+function normalizeOvers(val) {
+  if (val === undefined || val === null || val === '') return '0.0';
+  const str = String(val).trim();
+  const match = str.match(/\d+(?:\.\d+)?/);
+  return match ? match[0] : '0.0';
+}
+
+function mergePlayerStat(map, rawName, partial) {
+  const name = String(rawName || '').trim();
+  if (!name || name.length < 2) return;
+  const key = name.toLowerCase();
+  const existing = map.get(key) || {
+    player_name: name,
+    runs: 0,
+    balls_faced: 0,
+    fours: 0,
+    sixes: 0,
+    not_out: false,
+    overs_bowled: '0.0',
+    runs_conceded: 0,
+    wickets: 0,
+    maidens: 0,
+    wides: 0,
+    no_balls: 0,
+    catches: 0,
+    run_outs: 0,
+    stumpings: 0,
+  };
+  map.set(key, { ...existing, ...partial, player_name: existing.player_name });
+}
+
+function collectPlayersFromJsonObject(obj, playerMap, meta) {
+  if (!obj || typeof obj !== 'object') return;
+  if (Array.isArray(obj)) {
+    for (const item of obj) collectPlayersFromJsonObject(item, playerMap, meta);
+    return;
+  }
+
+  if (obj.ground_name && !meta.ground) meta.ground = String(obj.ground_name);
+  if (obj.ground && typeof obj.ground === 'string' && !meta.ground) meta.ground = obj.ground;
+  if (obj.match_result && !meta.margin) meta.margin = String(obj.match_result);
+  if (obj.win_by && !meta.margin) meta.margin = String(obj.win_by);
+  if (obj.match_date && !meta.match_date) meta.match_date = String(obj.match_date).slice(0, 10);
+  if (obj.team_a?.name && !meta.teamA) {
+    meta.teamA = String(obj.team_a.name);
+    if (obj.team_a.summary) meta.scoreA = String(obj.team_a.summary);
+  }
+  if (obj.team_b?.name && !meta.teamB) {
+    meta.teamB = String(obj.team_b.name);
+    if (obj.team_b.summary) meta.scoreB = String(obj.team_b.summary);
+  }
+
+  // Detect batting entry
+  if (
+    (obj.player_name || obj.batsman_name || obj.name) &&
+    (obj.runs !== undefined || obj.run !== undefined) &&
+    (obj.balls !== undefined || obj.ball !== undefined || obj.balls_faced !== undefined)
+  ) {
+    const pName = obj.player_name || obj.batsman_name || obj.name;
+    const outStr = String(obj.how_to_out || obj.out_status || obj.dismissal || '').toLowerCase();
+    mergePlayerStat(playerMap, pName, {
+      runs: Number(obj.runs ?? obj.run) || 0,
+      balls_faced: Number(obj.balls_faced ?? obj.balls ?? obj.ball) || 0,
+      fours: Number(obj.fours ?? obj['4s']) || 0,
+      sixes: Number(obj.sixes ?? obj['6s']) || 0,
+      not_out: Boolean(obj.not_out || outStr.includes('not out')),
+    });
+  }
+
+  // Detect bowling entry
+  if (
+    (obj.player_name || obj.bowler_name || obj.name) &&
+    (obj.overs !== undefined || obj.over !== undefined || obj.balls_bowled !== undefined) &&
+    (obj.wickets !== undefined || obj.wicket !== undefined)
+  ) {
+    const pName = obj.player_name || obj.bowler_name || obj.name;
+    mergePlayerStat(playerMap, pName, {
+      overs_bowled: normalizeOvers(obj.overs ?? obj.over),
+      maidens: Number(obj.maidens ?? obj.maiden) || 0,
+      runs_conceded: Number(obj.runs_conceded ?? obj.runs ?? obj.run) || 0,
+      wickets: Number(obj.wickets ?? obj.wicket) || 0,
+      wides: Number(obj.wides ?? obj.wide ?? obj.wd) || 0,
+      no_balls: Number(obj.no_balls ?? obj.noball ?? obj.nb) || 0,
+    });
+  }
+
+  for (const val of Object.values(obj)) {
+    if (val && typeof val === 'object') {
+      collectPlayersFromJsonObject(val, playerMap, meta);
+    }
+  }
+}
+
+export function parseCricHeroesHtml(html, sourceUrl = '') {
+  const meta = {
+    opponent: '',
+    ground: '',
+    match_date: new Date().toISOString().slice(0, 10),
+    format: 'T20',
+    teamA: '',
+    teamB: '',
+    scoreA: '',
+    scoreB: '',
+    margin: '',
+    notes: sourceUrl ? `Imported from ${sourceUrl}` : '',
+  };
+
+  // Extract from URL slug if available (e.g. /scorecard/12345/team-a-vs-team-b)
+  if (sourceUrl) {
+    const slugMatch = sourceUrl.match(/\/(?:scorecard|match)\/\d+\/([^/?#]+)/i);
+    if (slugMatch) {
+      const vsParts = slugMatch[1].replace(/-/g, ' ').split(/\bvs\b/i);
+      if (vsParts.length === 2) {
+        meta.teamA = vsParts[0].trim();
+        meta.teamB = vsParts[1].trim();
+      }
+    }
+  }
+
+  const title =
+    html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+    html.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1] ||
+    '';
+  const desc =
+    html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+    '';
+
+  if (title) {
+    const vsTitle = title.match(/(.+?)\s+vs\s+(.+?)(?:\s*[-|•]|$)/i);
+    if (vsTitle) {
+      meta.teamA = meta.teamA || vsTitle[1].trim();
+      meta.teamB = meta.teamB || vsTitle[2].replace(/live.*|scorecard.*/i, '').trim();
+    }
+  }
+
+  if (desc) {
+    const scoreMatches = [...desc.matchAll(/(\d+\/\d+\s*\([^)]+\))/g)].map((m) => m[1]);
+    if (scoreMatches[0]) meta.scoreA = scoreMatches[0];
+    if (scoreMatches[1]) meta.scoreB = scoreMatches[1];
+    const wonMatch = desc.match(/([^.,]+?\s+won\s+by\s+[^.,]+)/i);
+    if (wonMatch) meta.margin = wonMatch[1].trim();
+  }
+
+  const playerMap = new Map();
+
+  // 1. Check __NEXT_DATA__
+  const nextDataMatch = html.match(
+    /<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i
+  );
+  if (nextDataMatch) {
+    try {
+      const parsed = JSON.parse(nextDataMatch[1]);
+      collectPlayersFromJsonObject(parsed, playerMap, meta);
+    } catch {
+      // Continue to RSC chunks
+    }
+  }
+
+  // 2. Check Next.js App Router self.__next_f.push chunks
+  const nextFChunks = [...html.matchAll(/self\.__next_f\.push\(\[1,"([\s\S]*?)"\]\)/g)].map((m) =>
+    unescapeNextFChunk(m[1])
+  );
+  if (nextFChunks.length > 0) {
+    const joined = nextFChunks.join('\n');
+    for (const obj of extractBalancedJsonObjects(joined)) {
+      collectPlayersFromJsonObject(obj, playerMap, meta);
+    }
+  }
+
+  return {
+    meta,
+    players: [...playerMap.values()],
+  };
+}
+
+/**
+ * Parses pasted scorecard text from CricHeroes app/web (batting & bowling lines).
+ */
+export function parseScorecardText(rawText) {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const playerMap = new Map();
+  const meta = {
+    opponent: '',
+    ground: '',
+    match_date: new Date().toISOString().slice(0, 10),
+    format: 'T20',
+    scoreA: '',
+    scoreB: '',
+    margin: '',
+  };
+
+  for (const line of lines) {
+    // Match summary hints
+    const vsLine = line.match(/^(.+?)\s+vs\s+(.+)$/i);
+    if (vsLine && !meta.opponent) {
+      meta.opponent = vsLine[2].trim();
+    }
+    const wonLine = line.match(/(.+?\bwon by\b.+)/i);
+    if (wonLine && !meta.margin) {
+      meta.margin = wonLine[1].trim();
+    }
+
+    // Batting line patterns:
+    // e.g. "Rohit Sharma  71  46  8  3  154.35" or "Rohit Sharma* 71 (46) 8 3"
+    const batParen = line.match(
+      /^([A-Za-z][A-Za-z\s.'-]{1,32}?)(\*?)\s+(\d+)\s*\((\d+)\)(?:\s+(\d+)\s+(\d+))?/
+    );
+    if (batParen) {
+      const [, name, star, runs, balls, fours = '0', sixes = '0'] = batParen;
+      mergePlayerStat(playerMap, name, {
+        runs: Number(runs),
+        balls_faced: Number(balls),
+        fours: Number(fours),
+        sixes: Number(sixes),
+        not_out: star === '*' || /\bnot\s*out\b/i.test(line),
+      });
+      continue;
+    }
+
+    // Tabular batting: "Arjun Mehta   64   41   7   2   156.10"
+    const batCols = line.match(
+      /^([A-Za-z][A-Za-z\s.'-]{1,30}?)(\*?)\s+(\d{1,3})\s+(\d{1,3})\s+(\d{1,2})\s+(\d{1,2})(?:\s+\d+(?:\.\d+)?)?$/
+    );
+    if (batCols) {
+      const [, name, star, runs, balls, fours, sixes] = batCols;
+      mergePlayerStat(playerMap, name, {
+        runs: Number(runs),
+        balls_faced: Number(balls),
+        fours: Number(fours),
+        sixes: Number(sixes),
+        not_out: star === '*',
+      });
+      continue;
+    }
+
+    // Bowling line: "Vikram Rao  4.0  0  29  3  7.25  2  1" (O M R W [Econ] [WD] [NB])
+    const bowlCols = line.match(
+      /^([A-Za-z][A-Za-z\s.'-]{1,30}?)\s+(\d+(?:\.[0-5])?)\s+(\d{1,2})\s+(\d{1,3})\s+(\d{1,2})(?:\s+\d+(?:\.\d+)?)?(?:\s+(\d{1,2}))?(?:\s+(\d{1,2}))?$/
+    );
+    if (bowlCols) {
+      const [, name, overs, maidens, runsConceded, wickets, wides = '0', noBalls = '0'] = bowlCols;
+      mergePlayerStat(playerMap, name, {
+        overs_bowled: normalizeOvers(overs),
+        maidens: Number(maidens),
+        runs_conceded: Number(runsConceded),
+        wickets: Number(wickets),
+        wides: Number(wides),
+        no_balls: Number(noBalls),
+      });
+    }
+  }
+
+  return {
+    meta,
+    players: [...playerMap.values()],
+  };
+}
+
+export function matchPlayersToSquad(extractedPlayers, squadMembers) {
+  return extractedPlayers.map((p) => {
+    const clean = p.player_name.toLowerCase().trim();
+    const first = clean.split(/\s+/)[0];
+
+    let matched = squadMembers.find((m) => m.name.toLowerCase().trim() === clean);
+    if (!matched && first.length >= 3) {
+      const firstMatches = squadMembers.filter(
+        (m) => m.name.toLowerCase().trim().split(/\s+/)[0] === first
+      );
+      if (firstMatches.length === 1) matched = firstMatches[0];
+    }
+
+    return {
+      ...p,
+      matched_user_id: matched ? matched.id : null,
+      matched_user_name: matched ? matched.name : null,
+    };
+  });
+}

@@ -4,6 +4,7 @@ import WebSocket from 'ws';
 import { createApp } from '../server/index.js';
 import { computeEqualSplits, simplifyDebts } from '../server/money.js';
 import { convertPlaceholders } from '../server/db.js';
+import { parseCricHeroesHtml, parseScorecardText } from '../server/cricheroes.js';
 
 let server;
 let baseUrl;
@@ -40,6 +41,48 @@ async function api(path, { method = 'GET', body, token } = {}) {
   const data = await res.json();
   return { status: res.status, data };
 }
+
+test('parseCricHeroesHtml and parseScorecardText extract match and player stats', () => {
+  const sampleHtml = `
+    <html>
+      <head><title>Bangalore Challengers vs Royal XI - CricHeroes</title></head>
+      <body>
+        <script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+          props: {
+            pageProps: {
+              matchDetails: {
+                ground_name: 'HSR Turf',
+                match_result: 'Bangalore Challengers won by 15 runs',
+                team_a: { name: 'Bangalore Challengers', summary: '165/5 (20.0)' },
+                team_b: { name: 'Royal XI', summary: '150/8 (20.0)' },
+                batting: [
+                  { player_name: 'Kiran Captain', runs: 55, balls: 34, fours: 6, sixes: 2 },
+                ],
+                bowling: [
+                  { player_name: 'Manish Bowler', overs: '4.0', maidens: 0, runs_conceded: 22, wickets: 3 },
+                ],
+              },
+            },
+          },
+        })}</script>
+      </body>
+    </html>
+  `;
+  const htmlParsed = parseCricHeroesHtml(
+    sampleHtml,
+    'https://cricheroes.com/scorecard/12345/bangalore-challengers-vs-royal-xi'
+  );
+  assert.equal(htmlParsed.meta.ground, 'HSR Turf');
+  assert.equal(htmlParsed.players.length, 2);
+
+  const textParsed = parseScorecardText(
+    'Kiran Captain* 55 (34) 6 2\nManish Bowler 4.0 0 22 3 5.50 1 0'
+  );
+  assert.equal(textParsed.players.length, 2);
+  assert.equal(textParsed.players[0].not_out, true);
+  assert.equal(textParsed.players[1].wickets, 3);
+  assert.equal(textParsed.players[1].wides, 1);
+});
 
 test('convertPlaceholders transforms SQLite ? to Postgres $1..$n safely', () => {
   const sql = "SELECT * FROM users WHERE email = ? AND status = 'ok?' AND role = ?";
@@ -225,7 +268,26 @@ test('end-to-end club creation, invite join, money split, stats, planning & WebS
   assert.equal(kiranStats.runs, 55);
   assert.equal(kiranStats.batting_chances, 2);
   assert.equal(kiranStats.misfields, 1);
+  assert.ok(kiranStats.badges.includes('Half-Centurion'));
   assert.equal(manishStats.wickets, 3);
+  assert.ok(manishStats.badges.includes('3-Fer Hunter'));
+
+  // Test CricHeroes endpoint SSRF guard & text parse matching
+  const badUrlRes = await api('/api/stats/parse-cricheroes', {
+    method: 'POST',
+    token: captainToken,
+    body: { url: 'http://127.0.0.1:3000/secret' },
+  });
+  assert.equal(badUrlRes.status, 400);
+
+  const parseTextRes = await api('/api/stats/parse-cricheroes', {
+    method: 'POST',
+    token: captainToken,
+    body: { raw_text: 'Kiran Captain* 62 (38) 7 2\nManish Bowler 4.0 0 21 2' },
+  });
+  assert.equal(parseTextRes.status, 200);
+  assert.equal(parseTextRes.data.extracted_players[0].matched_user_id, captainId);
+  assert.equal(parseTextRes.data.extracted_players[1].matched_user_id, playerId);
   assert.equal(manishStats.overs_bowled, '4.0');
   assert.equal(manishStats.catches_dropped, 1);
   assert.equal(manishStats.stump_misses, 1);

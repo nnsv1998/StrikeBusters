@@ -1,4 +1,4 @@
-const CACHE_NAME = 'strikebusters-v7';
+const CACHE_NAME = 'strikebusters-v8';
 
 self.addEventListener('install', () => {
   self.skipWaiting();
