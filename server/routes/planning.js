@@ -2,6 +2,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import { getDb } from '../db.js';
 import { requireAuth } from '../auth.js';
+import { computeEqualSplits } from '../money.js';
 import { broadcastToTeam } from '../ws.js';
 
 const router = express.Router();
@@ -27,9 +28,24 @@ router.get('/', async (req, res) => {
      FROM match_rsvps r
      JOIN match_plans mp ON mp.id = r.plan_id
      JOIN users u ON u.id = r.user_id
-     WHERE mp.team_id = ?`,
+     WHERE mp.team_id = ?
+     ORDER BY r.updated_at ASC`,
     teamId
   );
+
+  const planExpenses = await db.all(
+    `SELECT id, match_id, title, amount_paise, created_at
+     FROM expenses
+     WHERE team_id = ? AND match_id IS NOT NULL
+     ORDER BY created_at DESC`,
+    teamId
+  );
+  const expenseByPlan = new Map();
+  for (const exp of planExpenses) {
+    if (!expenseByPlan.has(exp.match_id)) {
+      expenseByPlan.set(exp.match_id, exp);
+    }
+  }
 
   const rsvpByPlan = new Map();
   for (const r of rsvps) {
@@ -60,11 +76,28 @@ router.get('/', async (req, res) => {
     } catch {
       playing_xi = [];
     }
+    const maxCap = Number(p.max_players ?? 11);
+    let inIdx = 0;
+    const rawRsvps = rsvpByPlan.get(p.id) || [];
+    const annotatedRsvps = rawRsvps.map((r) => {
+      if (r.status !== 'in') {
+        return { ...r, is_waitlisted: false, waitlist_rank: null };
+      }
+      inIdx += 1;
+      const waitlisted = maxCap > 0 && inIdx > maxCap;
+      return {
+        ...r,
+        is_waitlisted: waitlisted,
+        waitlist_rank: waitlisted ? inIdx - maxCap : null,
+      };
+    });
     return {
       ...p,
+      max_players: maxCap,
       playing_xi,
-      rsvps: rsvpByPlan.get(p.id) || [],
+      rsvps: annotatedRsvps,
       kit_items: kitsByPlan.get(p.id) || [],
+      split_expense: expenseByPlan.get(p.id) || null,
     };
   });
 
@@ -138,6 +171,7 @@ router.post('/plans', async (req, res) => {
     format = 'T20',
     estimated_cost_rupees = 0,
     fee_per_player_rupees = 0,
+    max_players = 11,
     strategy_notes = '',
   } = req.body || {};
 
@@ -145,14 +179,17 @@ router.post('/plans', async (req, res) => {
     return res.status(400).json({ error: 'Title, ground, and match date/time are required.' });
   }
 
+  const parsedCap = Number.parseInt(max_players, 10);
+  const safeMaxPlayers = Number.isFinite(parsedCap) && parsedCap >= 0 ? parsedCap : 11;
+
   const db = getDb();
   const planId = `plan_${crypto.randomUUID().slice(0, 8)}`;
   const now = new Date().toISOString();
 
   await db.transaction(async (tx) => {
     await tx.run(
-      `INSERT INTO match_plans (id, team_id, title, opponent, ground, match_datetime, format, estimated_cost_paise, fee_per_player_paise, strategy_notes, playing_xi_json, status, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'upcoming', ?, ?)`,
+      `INSERT INTO match_plans (id, team_id, title, opponent, ground, match_datetime, format, estimated_cost_paise, fee_per_player_paise, max_players, strategy_notes, playing_xi_json, status, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'upcoming', ?, ?)`,
       planId,
       req.user.team_id,
       String(title).trim(),
@@ -162,6 +199,7 @@ router.post('/plans', async (req, res) => {
       String(format).trim(),
       Math.max(0, Math.round((Number(estimated_cost_rupees) || 0) * 100)),
       Math.max(0, Math.round((Number(fee_per_player_rupees) || 0) * 100)),
+      safeMaxPlayers,
       String(strategy_notes || '').trim(),
       req.user.id,
       now
@@ -201,6 +239,7 @@ router.patch('/plans/:id', async (req, res) => {
     format,
     estimated_cost_rupees,
     fee_per_player_rupees,
+    max_players,
     strategy_notes,
     playing_xi,
     status,
@@ -216,9 +255,16 @@ router.patch('/plans/:id', async (req, res) => {
     nextXiJson = JSON.stringify([...new Set(cleanXi)]);
   }
 
+  const parsedCapUpdate =
+    max_players !== undefined ? Number.parseInt(max_players, 10) : Number(plan.max_players ?? 11);
+  const nextMaxPlayers =
+    Number.isFinite(parsedCapUpdate) && parsedCapUpdate >= 0
+      ? parsedCapUpdate
+      : Number(plan.max_players ?? 11);
+
   await db.run(
     `UPDATE match_plans
-     SET title = ?, opponent = ?, ground = ?, match_datetime = ?, format = ?, estimated_cost_paise = ?, fee_per_player_paise = ?, strategy_notes = ?, playing_xi_json = ?, status = ?
+     SET title = ?, opponent = ?, ground = ?, match_datetime = ?, format = ?, estimated_cost_paise = ?, fee_per_player_paise = ?, max_players = ?, strategy_notes = ?, playing_xi_json = ?, status = ?
      WHERE id = ?`,
     title !== undefined ? String(title).trim() || plan.title : plan.title,
     opponent !== undefined ? String(opponent).trim() : plan.opponent,
@@ -231,6 +277,7 @@ router.patch('/plans/:id', async (req, res) => {
     fee_per_player_rupees !== undefined
       ? Math.max(0, Math.round((Number(fee_per_player_rupees) || 0) * 100))
       : plan.fee_per_player_paise,
+    nextMaxPlayers,
     strategy_notes !== undefined ? String(strategy_notes).trim() : plan.strategy_notes,
     nextXiJson,
     status !== undefined && ['upcoming', 'confirmed', 'completed', 'cancelled'].includes(status)
@@ -278,6 +325,149 @@ router.post('/plans/:id/rsvp', async (req, res) => {
 
   broadcastToTeam(req.user.team_id, 'planning_updated', { plan_id: plan.id });
   res.json({ ok: true });
+});
+
+router.post('/plans/:id/split-fee', async (req, res) => {
+  const {
+    amount_rupees,
+    paid_by,
+    include_waitlist = false,
+    guest_count = 0,
+    guest_host_id,
+    guest_names = '',
+    deduct_from_kitty = false,
+  } = req.body || {};
+
+  const db = getDb();
+  const teamId = req.user.team_id;
+  const plan = await db.get(
+    'SELECT * FROM match_plans WHERE id = ? AND team_id = ?',
+    req.params.id,
+    teamId
+  );
+  if (!plan) {
+    return res.status(404).json({ error: 'Match plan not found.' });
+  }
+
+  const inRsvps = await db.all(
+    `SELECT r.user_id
+     FROM match_rsvps r
+     JOIN users u ON u.id = r.user_id
+     WHERE r.plan_id = ? AND r.status = 'in' AND u.is_active = 1
+     ORDER BY r.updated_at ASC`,
+    plan.id
+  );
+  const maxCap = Number(plan.max_players ?? 11);
+  const eligible =
+    !include_waitlist && maxCap > 0 ? inRsvps.slice(0, maxCap) : inRsvps;
+  const participantIds = eligible.map((r) => r.user_id);
+
+  if (participantIds.length === 0) {
+    return res.status(400).json({ error: 'No players marked IN for this match plan yet.' });
+  }
+
+  const activeUsers = new Set(
+    (await db.all('SELECT id FROM users WHERE team_id = ? AND is_active = 1', teamId)).map((u) => u.id)
+  );
+  const payerId = paid_by && activeUsers.has(paid_by) ? paid_by : req.user.id;
+  const safeGuests = Math.max(0, Math.min(10, Number.parseInt(guest_count, 10) || 0));
+  const totalSlots = participantIds.length + safeGuests;
+
+  let amountPaise = Math.round((Number(amount_rupees) || 0) * 100);
+  if (amountPaise <= 0) {
+    amountPaise =
+      plan.estimated_cost_paise > 0
+        ? plan.estimated_cost_paise
+        : plan.fee_per_player_paise * totalSlots;
+  }
+  if (amountPaise <= 0) {
+    return res.status(400).json({ error: 'Provide a match fee total greater than ₹0.' });
+  }
+
+  // Build weighted shares so any temporary Guest shares are carried by guestHostId cleanly
+  const hostId =
+    guest_host_id && activeUsers.has(guest_host_id) ? guest_host_id : payerId;
+  const weightedMap = new Map();
+  const slotLabels = [...participantIds];
+  for (let g = 0; g < safeGuests; g += 1) {
+    slotLabels.push(`${hostId}::guest_${g}`);
+  }
+  const rawSlots = computeEqualSplits(amountPaise, slotLabels);
+  for (const sl of rawSlots) {
+    const uid = sl.user_id.includes('::guest_') ? hostId : sl.user_id;
+    weightedMap.set(uid, (weightedMap.get(uid) || 0) + sl.amount_paise);
+  }
+  const finalSplits = [...weightedMap.entries()].map(([user_id, amount_paise]) => ({
+    user_id,
+    amount_paise,
+  }));
+
+  const now = new Date().toISOString();
+  const expenseId = `exp_${crypto.randomUUID().slice(0, 8)}`;
+  const guestNote =
+    safeGuests > 0
+      ? `Includes ${safeGuests} guest(s)${guest_names ? `: ${String(guest_names).trim()}` : ''}`
+      : '';
+  const notes = [
+    `Auto-split from ${plan.title} (${participantIds.length} IN)`,
+    guestNote,
+    deduct_from_kitty ? 'Also deducted from Club Kitty' : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  await db.transaction(async (tx) => {
+    await tx.run(
+      `INSERT INTO expenses (id, team_id, title, category, amount_paise, paid_by, split_type, match_id, expense_date, notes, created_by, created_at)
+       VALUES (?, ?, ?, 'match_fee', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      expenseId,
+      teamId,
+      `${plan.title} Match Fee`,
+      amountPaise,
+      payerId,
+      safeGuests > 0 ? 'custom' : 'equal',
+      plan.id,
+      String(plan.match_datetime || now).slice(0, 10),
+      notes,
+      req.user.id,
+      now
+    );
+
+    for (const sp of finalSplits) {
+      await tx.run(
+        `INSERT INTO expense_splits (id, expense_id, user_id, amount_paise)
+         VALUES (?, ?, ?, ?)`,
+        crypto.randomUUID(),
+        expenseId,
+        sp.user_id,
+        sp.amount_paise
+      );
+
+      if (deduct_from_kitty) {
+        await tx.run(
+          `INSERT INTO kitty_transactions (id, team_id, user_id, tx_type, amount_paise, note, expense_id, created_by, created_at)
+           VALUES (?, ?, ?, 'deduction', ?, ?, ?, ?, ?)`,
+          `kit_tx_${crypto.randomUUID().slice(0, 8)}`,
+          teamId,
+          sp.user_id,
+          sp.amount_paise,
+          `${plan.title} turf fee`,
+          expenseId,
+          req.user.id,
+          now
+        );
+      }
+    }
+  });
+
+  broadcastToTeam(teamId, 'money_updated', { expense_id: expenseId });
+  broadcastToTeam(teamId, 'planning_updated', { plan_id: plan.id, split_expense_id: expenseId });
+  res.status(201).json({
+    expense_id: expenseId,
+    amount_paise: amountPaise,
+    participant_count: participantIds.length,
+    guest_count: safeGuests,
+  });
 });
 
 router.delete('/plans/:id', async (req, res) => {

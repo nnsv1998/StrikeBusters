@@ -2,7 +2,11 @@ import express from 'express';
 import crypto from 'node:crypto';
 import { getDb } from '../db.js';
 import { requireAuth } from '../auth.js';
-import { calculateTeamMoneySummary, computeEqualSplits } from '../money.js';
+import {
+  calculateTeamMoneySummary,
+  calculateTeamKittySummary,
+  computeEqualSplits,
+} from '../money.js';
 import { broadcastToTeam } from '../ws.js';
 
 const router = express.Router();
@@ -61,10 +65,13 @@ router.get('/', async (req, res) => {
     teamId
   );
 
+  const kitty = await calculateTeamKittySummary(db, teamId);
+
   res.json({
     summary,
     expenses: enrichedExpenses,
     settlements,
+    kitty,
   });
 });
 
@@ -280,6 +287,109 @@ router.delete('/settlements/:id', async (req, res) => {
 
   await db.run('DELETE FROM settlements WHERE id = ?', st.id);
   broadcastToTeam(req.user.team_id, 'money_updated', { deleted_settlement_id: st.id });
+  res.json({ ok: true });
+});
+
+router.post('/kitty', async (req, res) => {
+  const {
+    tx_type = 'deposit',
+    amount_rupees,
+    user_id,
+    participant_ids,
+    note = '',
+  } = req.body || {};
+
+  if (!['deposit', 'deduction'].includes(tx_type)) {
+    return res.status(400).json({ error: 'Transaction type must be deposit or deduction.' });
+  }
+
+  const amountPaise = toPaise(amount_rupees);
+  if (!amountPaise) {
+    return res.status(400).json({ error: 'Amount must be greater than ₹0.' });
+  }
+
+  const db = getDb();
+  const teamId = req.user.team_id;
+  const activeMembers = await db.all(
+    'SELECT id FROM users WHERE team_id = ? AND is_active = 1',
+    teamId
+  );
+  const validUserIds = new Set(activeMembers.map((m) => m.id));
+  const now = new Date().toISOString();
+  const cleanNote = String(note || '').trim();
+
+  if (tx_type === 'deposit') {
+    const targetId = user_id || req.user.id;
+    if (!validUserIds.has(targetId)) {
+      return res.status(400).json({ error: 'Selected player does not belong to your active squad.' });
+    }
+    const txId = `kit_tx_${crypto.randomUUID().slice(0, 8)}`;
+    await db.run(
+      `INSERT INTO kitty_transactions (id, team_id, user_id, tx_type, amount_paise, note, expense_id, created_by, created_at)
+       VALUES (?, ?, ?, 'deposit', ?, ?, NULL, ?, ?)`,
+      txId,
+      teamId,
+      targetId,
+      amountPaise,
+      cleanNote || 'Advance turf kitty deposit',
+      req.user.id,
+      now
+    );
+    broadcastToTeam(teamId, 'money_updated', { kitty_tx_id: txId });
+    return res.status(201).json({ id: txId, count: 1 });
+  }
+
+  const selectedIds =
+    Array.isArray(participant_ids) && participant_ids.length > 0
+      ? participant_ids.filter((id) => validUserIds.has(id))
+      : user_id && validUserIds.has(user_id)
+      ? [user_id]
+      : [...validUserIds];
+
+  if (selectedIds.length === 0) {
+    return res.status(400).json({ error: 'Select at least one player to deduct from.' });
+  }
+
+  const splits = computeEqualSplits(amountPaise, selectedIds);
+  const createdIds = [];
+  await db.transaction(async (tx) => {
+    for (const sp of splits) {
+      const txId = `kit_tx_${crypto.randomUUID().slice(0, 8)}`;
+      createdIds.push(txId);
+      await tx.run(
+        `INSERT INTO kitty_transactions (id, team_id, user_id, tx_type, amount_paise, note, expense_id, created_by, created_at)
+         VALUES (?, ?, ?, 'deduction', ?, ?, NULL, ?, ?)`,
+        txId,
+        teamId,
+        sp.user_id,
+        sp.amount_paise,
+        cleanNote || 'Turf fee deducted from kitty',
+        req.user.id,
+        now
+      );
+    }
+  });
+
+  broadcastToTeam(teamId, 'money_updated', { kitty_tx_ids: createdIds });
+  res.status(201).json({ id: createdIds[0], count: createdIds.length });
+});
+
+router.delete('/kitty/:id', async (req, res) => {
+  const db = getDb();
+  const row = await db.get(
+    'SELECT * FROM kitty_transactions WHERE id = ? AND team_id = ?',
+    req.params.id,
+    req.user.team_id
+  );
+  if (!row) {
+    return res.status(404).json({ error: 'Kitty transaction not found.' });
+  }
+  const isLead = ['captain', 'admin'].includes(req.user.role);
+  if (!isLead && row.created_by !== req.user.id) {
+    return res.status(403).json({ error: 'Only the creator or captain/admin can remove this entry.' });
+  }
+  await db.run('DELETE FROM kitty_transactions WHERE id = ?', row.id);
+  broadcastToTeam(req.user.team_id, 'money_updated', { deleted_kitty_tx_id: row.id });
   res.json({ ok: true });
 });
 

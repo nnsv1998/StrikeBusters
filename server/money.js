@@ -153,3 +153,74 @@ export function simplifyDebts(balances) {
 
   return transfers;
 }
+
+/**
+ * Computes per-player Club Kitty (advance turf fund) balances and overall pool total.
+ */
+export async function calculateTeamKittySummary(db, teamId) {
+  const members = await db.all(
+    `SELECT id, name, avatar_color, is_active
+     FROM users WHERE team_id = ? AND is_active = 1 ORDER BY name ASC`,
+    teamId
+  );
+
+  const memberMap = new Map();
+  for (const m of members) {
+    memberMap.set(m.id, {
+      user_id: m.id,
+      name: m.name,
+      avatar_color: m.avatar_color,
+      deposited_paise: 0,
+      deducted_paise: 0,
+      balance_paise: 0,
+    });
+  }
+
+  const transactions = await db.all(
+    `SELECT kt.*, u.name AS user_name, uc.name AS created_by_name
+     FROM kitty_transactions kt
+     JOIN users u ON u.id = kt.user_id
+     JOIN users uc ON uc.id = kt.created_by
+     WHERE kt.team_id = ?
+     ORDER BY kt.created_at DESC`,
+    teamId
+  );
+
+  let totalDeposited = 0;
+  let totalDeducted = 0;
+  for (const tx of transactions) {
+    let entry = memberMap.get(tx.user_id);
+    if (!entry) {
+      entry = {
+        user_id: tx.user_id,
+        name: tx.user_name,
+        avatar_color: '#64748b',
+        deposited_paise: 0,
+        deducted_paise: 0,
+        balance_paise: 0,
+      };
+      memberMap.set(tx.user_id, entry);
+    }
+    if (tx.tx_type === 'deduction') {
+      totalDeducted += tx.amount_paise;
+      entry.deducted_paise += tx.amount_paise;
+    } else {
+      totalDeposited += tx.amount_paise;
+      entry.deposited_paise += tx.amount_paise;
+    }
+  }
+
+  const member_balances = [];
+  for (const entry of memberMap.values()) {
+    entry.balance_paise = entry.deposited_paise - entry.deducted_paise;
+    member_balances.push(entry);
+  }
+
+  return {
+    total_pool_paise: totalDeposited - totalDeducted,
+    total_deposited_paise: totalDeposited,
+    total_deducted_paise: totalDeducted,
+    member_balances,
+    transactions,
+  };
+}

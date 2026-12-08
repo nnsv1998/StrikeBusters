@@ -279,6 +279,7 @@ async function createSchema(db) {
       format TEXT NOT NULL DEFAULT 'T20',
       estimated_cost_paise INTEGER NOT NULL DEFAULT 0,
       fee_per_player_paise INTEGER NOT NULL DEFAULT 0,
+      max_players INTEGER NOT NULL DEFAULT 11,
       strategy_notes TEXT NOT NULL DEFAULT '',
       playing_xi_json TEXT NOT NULL DEFAULT '[]',
       status TEXT NOT NULL DEFAULT 'upcoming',
@@ -372,6 +373,18 @@ async function createSchema(db) {
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS kitty_transactions (
+      id TEXT PRIMARY KEY,
+      team_id TEXT NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id),
+      tx_type TEXT NOT NULL,
+      amount_paise INTEGER NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      expense_id TEXT,
+      created_by TEXT NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe migrations for older SQLite databases
@@ -391,6 +404,13 @@ async function createSchema(db) {
         await db.exec(`ALTER TABLE player_match_stats ADD COLUMN ${col} ${def};`);
       }
     }
+
+    const planCols = (await db.all('PRAGMA table_info(match_plans)')).map((c) => c.name);
+    if (!planCols.includes('max_players')) {
+      await db.exec('ALTER TABLE match_plans ADD COLUMN max_players INTEGER NOT NULL DEFAULT 11;');
+    }
+  } else {
+    await db.exec('ALTER TABLE match_plans ADD COLUMN IF NOT EXISTS max_players INTEGER NOT NULL DEFAULT 11;');
   }
 }
 

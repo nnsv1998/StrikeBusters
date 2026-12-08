@@ -12,6 +12,8 @@ import {
   ArrowUp,
   ArrowDown,
   Lock,
+  IndianRupee,
+  CheckCircle2,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { formatDateTime, formatINR } from '../lib/format.js';
@@ -36,7 +38,18 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
   const [planFormat, setPlanFormat] = useState('T20');
   const [planEstCost, setPlanEstCost] = useState('');
   const [planFeePerPlayer, setPlanFeePerPlayer] = useState('');
+  const [planMaxPlayers, setPlanMaxPlayers] = useState('11');
   const [planStrategy, setPlanStrategy] = useState('');
+
+  // Split Match Fee modal state
+  const [splitPlan, setSplitPlan] = useState(null);
+  const [splitAmount, setSplitAmount] = useState('');
+  const [splitPaidBy, setSplitPaidBy] = useState(user.id);
+  const [splitIncludeWaitlist, setSplitIncludeWaitlist] = useState(false);
+  const [splitGuestCount, setSplitGuestCount] = useState('0');
+  const [splitGuestHostId, setSplitGuestHostId] = useState(user.id);
+  const [splitGuestNames, setSplitGuestNames] = useState('');
+  const [splitDeductKitty, setSplitDeductKitty] = useState(false);
 
   // Poll form
   const [pollQuestion, setPollQuestion] = useState('');
@@ -78,6 +91,7 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
           format: planFormat,
           estimated_cost_rupees: Number(planEstCost) || 0,
           fee_per_player_rupees: Number(planFeePerPlayer) || 0,
+          max_players: Number.parseInt(planMaxPlayers, 10) >= 0 ? Number.parseInt(planMaxPlayers, 10) : 11,
           strategy_notes: planStrategy,
         },
       });
@@ -87,6 +101,7 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
       setPlanDateTime('');
       setPlanEstCost('');
       setPlanFeePerPlayer('');
+      setPlanMaxPlayers('11');
       setPlanStrategy('');
       setShowPlanModal(false);
       await onRefresh();
@@ -134,8 +149,8 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
     updatePlayingXi(plan, arr);
   }
 
-  async function handleAddKit(planId) {
-    const name = (newKitByPlan[planId] || '').trim();
+  async function handleAddKit(planId, overrideName) {
+    const name = String(overrideName ?? newKitByPlan[planId] ?? '').trim();
     if (!name) return;
     try {
       await apiRequest('/api/planning/kits', {
@@ -146,10 +161,58 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
           assigned_to: kitAssigneeByPlan[planId] || user.id,
         },
       });
-      setNewKitByPlan((prev) => ({ ...prev, [planId]: '' }));
+      if (!overrideName) {
+        setNewKitByPlan((prev) => ({ ...prev, [planId]: '' }));
+      }
       await onRefresh();
     } catch (err) {
       alert(err.message);
+    }
+  }
+
+  function openSplitFeeModal(plan) {
+    const confirmedCount = plan.rsvps.filter((r) => r.status === 'in' && !r.is_waitlisted).length;
+    const defaultTotal =
+      plan.estimated_cost_paise > 0
+        ? plan.estimated_cost_paise / 100
+        : plan.fee_per_player_paise > 0
+        ? (plan.fee_per_player_paise / 100) * Math.max(1, confirmedCount)
+        : '';
+    setError('');
+    setSplitPlan(plan);
+    setSplitAmount(defaultTotal ? String(defaultTotal) : '');
+    setSplitPaidBy(user.id);
+    setSplitIncludeWaitlist(false);
+    setSplitGuestCount('0');
+    setSplitGuestHostId(user.id);
+    setSplitGuestNames('');
+    setSplitDeductKitty(false);
+  }
+
+  async function handleSplitPlanFee(e) {
+    e.preventDefault();
+    if (!splitPlan) return;
+    setError('');
+    setBusy(true);
+    try {
+      await apiRequest(`/api/planning/plans/${splitPlan.id}/split-fee`, {
+        method: 'POST',
+        body: {
+          amount_rupees: Number(splitAmount),
+          paid_by: splitPaidBy,
+          include_waitlist: splitIncludeWaitlist,
+          guest_count: Number.parseInt(splitGuestCount, 10) || 0,
+          guest_host_id: splitGuestHostId,
+          guest_names: splitGuestNames,
+          deduct_from_kitty: splitDeductKitty,
+        },
+      });
+      setSplitPlan(null);
+      await onRefresh();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -323,6 +386,8 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
           ) : (
             planning.plans.map((plan) => {
               const inList = plan.rsvps.filter((r) => r.status === 'in');
+              const confirmedIn = inList.filter((r) => !r.is_waitlisted);
+              const waitlistIn = inList.filter((r) => r.is_waitlisted);
               const maybeList = plan.rsvps.filter((r) => r.status === 'maybe');
               const outList = plan.rsvps.filter((r) => r.status === 'out');
               const myRsvp = plan.rsvps.find((r) => r.user_id === user.id)?.status || '';
@@ -341,8 +406,17 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
                           {plan.format}
                         </span>
                         <span className="text-xs text-emerald-400 font-medium">
-                          {inList.length} IN &middot; {maybeList.length} MAYBE &middot; {outList.length} OUT
+                          {confirmedIn.length}
+                          {plan.max_players > 0 ? `/${plan.max_players}` : ''} IN
+                          {waitlistIn.length > 0 ? ` · ${waitlistIn.length} Reserve` : ''} &middot;{' '}
+                          {maybeList.length} MAYBE &middot; {outList.length} OUT
                         </span>
+                        {plan.split_expense && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Fee Split ({formatINR(plan.split_expense.amount_paise)})
+                          </span>
+                        )}
                       </div>
                       <h3 className="text-lg font-bold text-white mt-1.5">{plan.title}</h3>
                       <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
@@ -350,7 +424,7 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5 flex-wrap">
                       {plan.fee_per_player_paise > 0 && (
                         <div className="text-right">
                           <div className="text-[11px] text-slate-400">Est. Per Player</div>
@@ -359,6 +433,15 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
                           </div>
                         </div>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => openSplitFeeModal(plan)}
+                        disabled={inList.length === 0}
+                        className="inline-flex items-center gap-1 bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 border border-emerald-500/35 text-emerald-300 text-xs font-semibold px-3 py-1.5 rounded-xl transition cursor-pointer"
+                      >
+                        <IndianRupee className="w-3.5 h-3.5" />
+                        {plan.split_expense ? 'Re-Split Fee' : `Split Fee (${confirmedIn.length})`}
+                      </button>
                       {canDelete && (
                         <button
                           type="button"
@@ -417,7 +500,9 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
                         <span
                           key={r.id}
                           className={`inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border ${
-                            r.status === 'in'
+                            r.status === 'in' && r.is_waitlisted
+                              ? 'bg-amber-500/15 border-amber-500/35 text-amber-200'
+                              : r.status === 'in'
                               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                               : r.status === 'maybe'
                               ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
@@ -425,6 +510,11 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
                           }`}
                         >
                           <span className="font-medium">{r.user_name}</span>
+                          {r.is_waitlisted && (
+                            <span className="text-[10px] font-bold uppercase px-1 rounded bg-amber-500/20 text-amber-200">
+                              Reserve #{r.waitlist_rank}
+                            </span>
+                          )}
                           {r.note && <span className="text-[10px] opacity-80">({r.note})</span>}
                         </span>
                       ))}
@@ -566,6 +656,21 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
                             </div>
                           </div>
                         ))}
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {['Match Balls (2)', 'Stumps & Bails', 'First Aid / Ice', 'Water / ORS'].map(
+                          (preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => handleAddKit(plan.id, preset)}
+                              className="text-[10px] px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"
+                            >
+                              + {preset}
+                            </button>
+                          )
+                        )}
                       </div>
 
                       <div className="flex gap-1.5 pt-1">
@@ -802,7 +907,7 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs text-slate-300 mb-1">Est. Ground Cost (₹)</label>
                   <input
@@ -822,6 +927,17 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
                     value={planFeePerPlayer}
                     onChange={(e) => setPlanFeePerPlayer(e.target.value)}
                     placeholder="450"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">Max Slots (0=All)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={planMaxPlayers}
+                    onChange={(e) => setPlanMaxPlayers(e.target.value)}
+                    placeholder="11"
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
                   />
                 </div>
@@ -965,6 +1081,147 @@ export default function PlanningHub({ user, members, planning, onRefresh }) {
                 className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl cursor-pointer"
               >
                 {busy ? 'Saving...' : 'Save Note'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 1-Tap Split Match Fee Modal */}
+      {splitPlan && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-slate-900 border border-slate-700 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl max-h-[90dvh] overflow-y-auto p-5">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                <IndianRupee className="w-5 h-5 text-emerald-400" />
+                Split Match Fee from RSVP
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSplitPlan(null)}
+                className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {error && (
+              <div className="mb-3 rounded-xl bg-rose-500/10 border border-rose-500/30 p-3 text-xs text-rose-300">
+                {error}
+              </div>
+            )}
+
+            <form onSubmit={handleSplitPlanFee} className="space-y-3.5">
+              <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs text-slate-300 space-y-1">
+                <div className="font-semibold text-white">{splitPlan.title}</div>
+                <div className="text-slate-400">
+                  {splitPlan.rsvps.filter((r) => r.status === 'in' && !r.is_waitlisted).length} confirmed IN
+                  {splitPlan.rsvps.some((r) => r.status === 'in' && r.is_waitlisted)
+                    ? ` · ${splitPlan.rsvps.filter((r) => r.status === 'in' && r.is_waitlisted).length} reserve`
+                    : ''}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">Total Turf / Match Fee (₹)</label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    step="0.01"
+                    value={splitAmount}
+                    onChange={(e) => setSplitAmount(e.target.value)}
+                    placeholder="4400"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">Paid By</label>
+                  <select
+                    value={splitPaidBy}
+                    onChange={(e) => setSplitPaidBy(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                  >
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">Guest Players</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="10"
+                    value={splitGuestCount}
+                    onChange={(e) => setSplitGuestCount(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">Guest Share Covered By</label>
+                  <select
+                    value={splitGuestHostId}
+                    onChange={(e) => setSplitGuestHostId(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                  >
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {Number(splitGuestCount) > 0 && (
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">Guest Names (Optional)</label>
+                  <input
+                    type="text"
+                    value={splitGuestNames}
+                    onChange={(e) => setSplitGuestNames(e.target.value)}
+                    placeholder="e.g. Rahul's friend, Karthik"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-2 text-xs text-slate-300">
+                {splitPlan.rsvps.some((r) => r.status === 'in' && r.is_waitlisted) && (
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={splitIncludeWaitlist}
+                      onChange={(e) => setSplitIncludeWaitlist(e.target.checked)}
+                      className="accent-emerald-500"
+                    />
+                    Include Reserve / Waitlist IN players in split
+                  </label>
+                )}
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={splitDeductKitty}
+                    onChange={(e) => setSplitDeductKitty(e.target.checked)}
+                    className="accent-emerald-500"
+                  />
+                  Also deduct each player&apos;s share from Club Kitty
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl cursor-pointer"
+              >
+                {busy ? 'Creating Split...' : 'Create MoneyHub Split'}
               </button>
             </form>
           </div>

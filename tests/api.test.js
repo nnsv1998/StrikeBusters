@@ -366,7 +366,7 @@ test('end-to-end club creation, invite join, money split, stats, planning & WebS
   });
   assert.equal(editMatchRes.status, 200);
 
-  // 7. Create a match plan, RSVP, poll & vote
+  // 7. Create a match plan with waitlist cap, RSVP, 1-tap Split Match Fee + Club Kitty, poll & vote
   const planRes = await api('/api/planning/plans', {
     method: 'POST',
     token: captainToken,
@@ -375,6 +375,7 @@ test('end-to-end club creation, invite join, money split, stats, planning & WebS
       ground: 'HSR Turf',
       match_datetime: '2026-12-14T07:00',
       fee_per_player_rupees: 400,
+      max_players: 1,
     },
   });
   assert.equal(planRes.status, 201);
@@ -385,6 +386,49 @@ test('end-to-end club creation, invite join, money split, stats, planning & WebS
     body: { status: 'in', note: 'Bringing new balls' },
   });
   assert.equal(rsvpRes.status, 200);
+
+  // With max_players=1, second IN player (playerId) lands on Reserve #1
+  const planCheck1 = await api('/api/planning', { token: captainToken });
+  const createdPlan1 = planCheck1.data.plans.find((p) => p.id === planRes.data.id);
+  const waitlistedRsvp = createdPlan1.rsvps.find((r) => r.user_id === playerId);
+  assert.equal(waitlistedRsvp.is_waitlisted, true);
+  assert.equal(waitlistedRsvp.waitlist_rank, 1);
+
+  // Expand cap to 11 so both players are confirmed and test Club Kitty + 1-tap RSVP Split Fee
+  await api(`/api/planning/plans/${planRes.data.id}`, {
+    method: 'PATCH',
+    token: captainToken,
+    body: { max_players: 11 },
+  });
+
+  const kittyDepositRes = await api('/api/money/kitty', {
+    method: 'POST',
+    token: captainToken,
+    body: { tx_type: 'deposit', user_id: captainId, amount_rupees: 2000, note: 'Season advance' },
+  });
+  assert.equal(kittyDepositRes.status, 201);
+
+  const splitFeeRes = await api(`/api/planning/plans/${planRes.data.id}/split-fee`, {
+    method: 'POST',
+    token: captainToken,
+    body: {
+      amount_rupees: 900,
+      paid_by: captainId,
+      guest_count: 1,
+      guest_host_id: captainId,
+      guest_names: 'Ringer Guest',
+      deduct_from_kitty: true,
+    },
+  });
+  assert.equal(splitFeeRes.status, 201);
+  assert.equal(splitFeeRes.data.participant_count, 2);
+  assert.equal(splitFeeRes.data.guest_count, 1);
+
+  const moneyAfterSplit = await api('/api/money', { token: captainToken });
+  assert.equal(moneyAfterSplit.status, 200);
+  // Kitty pool: 2000 deposited - 900 deducted = 1100 (110000 paise)
+  assert.equal(moneyAfterSplit.data.kitty.total_pool_paise, 110000);
+  assert.ok(moneyAfterSplit.data.expenses.some((e) => e.id === splitFeeRes.data.expense_id));
 
   const pollRes = await api('/api/planning/polls', {
     method: 'POST',

@@ -12,6 +12,8 @@ import {
   Wallet,
   Receipt,
   History,
+  PiggyBank,
+  MessageCircle,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { formatINR, formatSignedINR, buildUpiLink, formatShortDate } from '../lib/format.js';
@@ -27,11 +29,13 @@ const CATEGORIES = [
 ];
 
 export default function MoneyHub({ user, members, money, onRefresh }) {
-  const [tab, setTab] = useState('balances'); // 'balances' | 'expenses' | 'settlements'
+  const [tab, setTab] = useState('balances'); // 'balances' | 'expenses' | 'settlements' | 'kitty'
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [showSettleModal, setShowSettleModal] = useState(false);
+  const [showKittyModal, setShowKittyModal] = useState(false);
   const [expandedExpenseId, setExpandedExpenseId] = useState(null);
   const [copiedUpi, setCopiedUpi] = useState('');
+  const [copiedReminders, setCopiedReminders] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -53,6 +57,21 @@ export default function MoneyHub({ user, members, money, onRefresh }) {
   const [settleMethod, setSettleMethod] = useState('UPI');
   const [settleRef, setSettleRef] = useState('');
   const [settleNotes, setSettleNotes] = useState('');
+
+  // Club Kitty form state
+  const [kittyTxType, setKittyTxType] = useState('deposit');
+  const [kittyUserId, setKittyUserId] = useState(user.id);
+  const [kittyAmount, setKittyAmount] = useState('');
+  const [kittyNote, setKittyNote] = useState('');
+  const [kittyParticipantIds, setKittyParticipantIds] = useState(() => members.map((m) => m.id));
+
+  const kitty = money?.kitty || {
+    total_pool_paise: 0,
+    total_deposited_paise: 0,
+    total_deducted_paise: 0,
+    member_balances: [],
+    transactions: [],
+  };
 
   const summary = money?.summary || {
     total_spend_paise: 0,
@@ -179,6 +198,70 @@ export default function MoneyHub({ user, members, money, onRefresh }) {
     setTimeout(() => setCopiedUpi(''), 2000);
   }
 
+  function buildReminderMessage(transfers) {
+    const lines = [
+      '*StrikeBusters Settle-Up Reminder*',
+      ...transfers.map((t, i) => {
+        const amt = formatINR(t.amount_paise, { showDecimals: true });
+        const upi = t.to_upi_id ? ` (UPI: ${t.to_upi_id})` : '';
+        return `${i + 1}. ${t.from_name} → ${t.to_name}: ${amt}${upi}`;
+      }),
+      '',
+      'Open StrikeBusters MoneyHub to pay via UPI & tap Mark Paid.',
+    ];
+    return lines.join('\n');
+  }
+
+  function copyReminders() {
+    if (summary.suggested_transfers.length === 0) return;
+    navigator.clipboard?.writeText(buildReminderMessage(summary.suggested_transfers));
+    setCopiedReminders(true);
+    setTimeout(() => setCopiedReminders(false), 2000);
+  }
+
+  function openKittyModal(txType) {
+    setError('');
+    setKittyTxType(txType);
+    setKittyUserId(user.id);
+    setKittyAmount('');
+    setKittyNote(txType === 'deposit' ? 'Monthly turf advance' : 'Turf booking deduction');
+    setKittyParticipantIds(members.map((m) => m.id));
+    setShowKittyModal(true);
+  }
+
+  async function handleSaveKitty(e) {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      await apiRequest('/api/money/kitty', {
+        method: 'POST',
+        body: {
+          tx_type: kittyTxType,
+          amount_rupees: Number(kittyAmount),
+          user_id: kittyUserId,
+          participant_ids: kittyParticipantIds,
+          note: kittyNote,
+        },
+      });
+      setShowKittyModal(false);
+      await onRefresh();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteKittyTx(id) {
+    try {
+      await apiRequest(`/api/money/kitty/${id}`, { method: 'DELETE' });
+      await onRefresh();
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
   const customTotal = members.reduce((sum, m) => sum + (Number(customAmounts[m.id]) || 0), 0);
   const customDiff = (Number(expAmount) || 0) - customTotal;
 
@@ -262,11 +345,12 @@ export default function MoneyHub({ user, members, money, onRefresh }) {
       </div>
 
       {/* Sub-navigation tabs */}
-      <div className="flex gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800 w-full sm:w-fit">
+      <div className="flex flex-wrap gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800 w-full sm:w-fit">
         {[
           { id: 'balances', label: 'Balances & Pay', icon: Wallet },
           { id: 'expenses', label: `Expenses (${money?.expenses?.length || 0})`, icon: Receipt },
           { id: 'settlements', label: `Payments (${money?.settlements?.length || 0})`, icon: History },
+          { id: 'kitty', label: `Club Kitty (${formatINR(kitty.total_pool_paise)})`, icon: PiggyBank },
         ].map((item) => {
           const Icon = item.icon;
           return (
@@ -291,10 +375,41 @@ export default function MoneyHub({ user, members, money, onRefresh }) {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Simplified Transfers */}
           <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5">
-            <h3 className="font-semibold text-white mb-1">Simplified Settle-Up Plan</h3>
-            <p className="text-xs text-slate-400 mb-4">
-              Minimum UPI transfers needed for the entire squad to break even.
-            </p>
+            <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
+              <div>
+                <h3 className="font-semibold text-white mb-1">Simplified Settle-Up Plan</h3>
+                <p className="text-xs text-slate-400">
+                  Minimum UPI transfers needed for the entire squad to break even.
+                </p>
+              </div>
+              {summary.suggested_transfers.length > 0 && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={copyReminders}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-2.5 py-1.5 rounded-lg cursor-pointer"
+                  >
+                    {copiedReminders ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {copiedReminders ? 'Copied!' : 'Copy'}
+                  </button>
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(
+                      buildReminderMessage(summary.suggested_transfers)
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 px-2.5 py-1.5 rounded-lg"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    WhatsApp
+                  </a>
+                </div>
+              )}
+            </div>
 
             {summary.suggested_transfers.length === 0 ? (
               <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/20 p-4 text-sm text-emerald-300 text-center">
@@ -347,6 +462,20 @@ export default function MoneyHub({ user, members, money, onRefresh }) {
                         )}
 
                         <div className="flex items-center gap-2">
+                          <a
+                            href={`https://wa.me/?text=${encodeURIComponent(
+                              `Hey ${t.from_name}, friendly cricket split reminder: please pay ${formatINR(
+                                t.amount_paise,
+                                { showDecimals: true }
+                              )} to ${t.to_name}${t.to_upi_id ? ` (UPI: ${t.to_upi_id})` : ''}.`
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="Send WhatsApp reminder"
+                            className="inline-flex items-center gap-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 px-2 py-1 rounded-lg transition"
+                          >
+                            <MessageCircle className="w-3 h-3 text-emerald-400" />
+                          </a>
                           {upiLink && (
                             <a
                               href={upiLink}
@@ -546,6 +675,135 @@ export default function MoneyHub({ user, members, money, onRefresh }) {
               );
             })
           )}
+        </div>
+      )}
+
+      {tab === 'kitty' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <div className="text-xs text-slate-400 flex items-center gap-1.5">
+                <PiggyBank className="w-4 h-4 text-emerald-400" />
+                Club Kitty / Advance Turf Fund Pool
+              </div>
+              <div
+                className={`text-2xl sm:text-3xl font-bold mt-1 ${
+                  kitty.total_pool_paise >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {formatINR(kitty.total_pool_paise)}
+              </div>
+              <p className="text-xs text-slate-400 mt-1">
+                Deposited {formatINR(kitty.total_deposited_paise)} &middot; Used{' '}
+                {formatINR(kitty.total_deducted_paise)}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openKittyModal('deposit')}
+                className="inline-flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs sm:text-sm px-3.5 py-2 rounded-xl cursor-pointer"
+              >
+                <Plus className="w-4 h-4" /> Top Up Kitty
+              </button>
+              <button
+                type="button"
+                onClick={() => openKittyModal('deduction')}
+                className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 font-medium text-xs sm:text-sm px-3.5 py-2 rounded-xl cursor-pointer"
+              >
+                Deduct Turf Fee
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 space-y-2.5">
+              <h3 className="font-semibold text-white text-sm">Player Advance Balances</h3>
+              {kitty.member_balances.map((mb) => (
+                <div
+                  key={mb.user_id}
+                  className="flex items-center justify-between rounded-xl bg-slate-950/70 border border-slate-800 px-3.5 py-2.5"
+                >
+                  <div>
+                    <div className="text-sm font-semibold text-white">{mb.name}</div>
+                    <div className="text-[11px] text-slate-400">
+                      In {formatINR(mb.deposited_paise)} &middot; Used{' '}
+                      {formatINR(mb.deducted_paise)}
+                    </div>
+                  </div>
+                  <div
+                    className={`text-sm font-bold ${
+                      mb.balance_paise > 0
+                        ? 'text-emerald-400'
+                        : mb.balance_paise < 0
+                        ? 'text-rose-400'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {formatSignedINR(mb.balance_paise)}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 space-y-2.5">
+              <h3 className="font-semibold text-white text-sm">
+                Kitty History ({kitty.transactions.length})
+              </h3>
+              {kitty.transactions.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  No kitty deposits yet. Collect monthly advances with Top Up Kitty!
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-80 overflow-y-auto">
+                  {kitty.transactions.map((tx) => {
+                    const canDel = isLead || tx.created_by === user.id;
+                    return (
+                      <div
+                        key={tx.id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">
+                            {tx.user_name}{' '}
+                            <span
+                              className={
+                                tx.tx_type === 'deposit' ? 'text-emerald-400' : 'text-amber-300'
+                              }
+                            >
+                              ({tx.tx_type === 'deposit' ? 'Top-Up' : 'Turf Deduction'})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {tx.note} &middot; {formatShortDate(tx.created_at)}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`font-bold ${
+                              tx.tx_type === 'deposit' ? 'text-emerald-400' : 'text-rose-300'
+                            }`}
+                          >
+                            {tx.tx_type === 'deposit' ? '+' : '-'}
+                            {formatINR(tx.amount_paise)}
+                          </span>
+                          {canDel && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteKittyTx(tx.id)}
+                              className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -868,6 +1126,115 @@ export default function MoneyHub({ user, members, money, onRefresh }) {
                 className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-semibold py-2.5 rounded-xl transition cursor-pointer"
               >
                 {busy ? 'Recording...' : 'Confirm Payment'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {showKittyModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-slate-900 border border-slate-700 w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl max-h-[90dvh] overflow-y-auto p-5">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold text-white">
+                {kittyTxType === 'deposit' ? 'Top Up Club Kitty' : 'Deduct Turf Cost from Kitty'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowKittyModal(false)}
+                className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {error && (
+              <div className="mb-3 rounded-xl bg-rose-500/10 border border-rose-500/30 p-3 text-xs text-rose-300">
+                {error}
+              </div>
+            )}
+            <form onSubmit={handleSaveKitty} className="space-y-3.5">
+              {kittyTxType === 'deposit' ? (
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">Player</label>
+                  <select
+                    value={kittyUserId}
+                    onChange={(e) => setKittyUserId(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white"
+                  >
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    Split Deduction Across ({kittyParticipantIds.length} players)
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                    {members.map((m) => {
+                      const checked = kittyParticipantIds.includes(m.id);
+                      return (
+                        <label
+                          key={m.id}
+                          className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setKittyParticipantIds((prev) =>
+                                checked ? prev.filter((x) => x !== m.id) : [...prev, m.id]
+                              )
+                            }
+                            className="accent-emerald-500"
+                          />
+                          <span className="truncate">{m.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">
+                  {kittyTxType === 'deposit' ? 'Deposit Amount (₹)' : 'Total Turf Amount (₹)'}
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  step="0.01"
+                  value={kittyAmount}
+                  onChange={(e) => setKittyAmount(e.target.value)}
+                  placeholder={kittyTxType === 'deposit' ? '1500' : '3300'}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-300 mb-1">Note</label>
+                <input
+                  type="text"
+                  value={kittyNote}
+                  onChange={(e) => setKittyNote(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl cursor-pointer"
+              >
+                {busy
+                  ? 'Saving...'
+                  : kittyTxType === 'deposit'
+                  ? 'Add Advance to Kitty'
+                  : 'Deduct from Players Kitty'}
               </button>
             </form>
           </div>
