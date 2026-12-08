@@ -17,6 +17,7 @@
     "cap:ios": "npx cap open ios"
   },
   "dependencies": {
+    "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.1.0",
     "express": "^5.1.0",
     "lucide-react": "^0.475.0",

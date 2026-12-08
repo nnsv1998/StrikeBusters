@@ -12,8 +12,29 @@ import statsRoutes from './routes/stats.js';
 import planningRoutes from './routes/planning.js';
 import fieldRoutes from './routes/field.js';
 
+function readAndroidApkVersion() {
+  const fallback = {
+    latest_version_code: Number(process.env.LATEST_APK_VERSION_CODE || 3),
+    latest_version_name: process.env.LATEST_APK_VERSION_NAME || '1.2',
+  };
+  try {
+    const gradlePath = path.resolve(process.cwd(), 'android', 'app', 'build.gradle');
+    if (!fs.existsSync(gradlePath)) return fallback;
+    const text = fs.readFileSync(gradlePath, 'utf8');
+    const codeMatch = text.match(/versionCode\s+(\d+)/);
+    const nameMatch = text.match(/versionName\s+"([^"]+)"/);
+    return {
+      latest_version_code: codeMatch ? Number(codeMatch[1]) : fallback.latest_version_code,
+      latest_version_name: nameMatch ? nameMatch[1] : fallback.latest_version_name,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 export async function createApp({ dbPath, databaseUrl } = {}) {
   await initDb({ dbPath, databaseUrl });
+  const apkMeta = readAndroidApkVersion();
 
   const app = express();
   app.use((req, res, next) => {
@@ -35,6 +56,18 @@ export async function createApp({ dbPath, databaseUrl } = {}) {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'StrikeBusters Cricket Hub', time: new Date().toISOString() });
+  });
+
+  app.get('/api/app-version', (_req, res) => {
+    res.json({
+      android: {
+        latest_version_code: apkMeta.latest_version_code,
+        latest_version_name: apkMeta.latest_version_name,
+        download_url:
+          process.env.ANDROID_APK_URL ||
+          'https://github.com/nnsv1998/StrikeBusters/releases/latest/download/StrikeBusters.apk',
+      },
+    });
   });
 
   app.use('/api/auth', authRoutes);

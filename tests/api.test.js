@@ -310,6 +310,11 @@ test('end-to-end club creation, invite join, money split, stats, planning & WebS
   assert.equal(getField.data.setups[0].name, 'Captain Powerplay Trap');
   assert.equal(getField.data.setups[0].positions[0].player_name, 'Rahul');
 
+  const appVer = await api('/api/app-version');
+  assert.equal(appVer.status, 200);
+  assert.ok(appVer.data.android.latest_version_code >= 3);
+  assert.ok(appVer.data.android.download_url.endsWith('StrikeBusters.apk'));
+
   // 9. Post a discussion message and verify WebSocket delivery
   const chatRes = await api('/api/planning/messages', {
     method: 'POST',

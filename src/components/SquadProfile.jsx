@@ -8,9 +8,14 @@ import {
   Save,
   KeyRound,
   LogOut,
+  Smartphone,
+  ExternalLink,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { initials } from '../lib/format.js';
+
+const DIRECT_APK_URL =
+  'https://github.com/nnsv1998/StrikeBusters/releases/latest/download/StrikeBusters.apk';
 
 export default function SquadProfile({
   user,
@@ -21,6 +26,7 @@ export default function SquadProfile({
   onLogout,
 }) {
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedApk, setCopiedApk] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSavedMsg, setProfileSavedMsg] = useState('');
@@ -46,6 +52,12 @@ export default function SquadProfile({
     navigator.clipboard?.writeText(team.invite_code);
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2000);
+  }
+
+  function copyApkLink() {
+    navigator.clipboard?.writeText(DIRECT_APK_URL);
+    setCopiedApk(true);
+    setTimeout(() => setCopiedApk(false), 2000);
   }
 
   function copyUpi(val) {
@@ -176,6 +188,43 @@ export default function SquadProfile({
               Rotate
             </button>
           )}
+        </div>
+      </div>
+
+      {/* Share Direct Android APK & iOS Link */}
+      <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="min-w-0">
+          <div className="text-xs text-slate-400 flex items-center gap-1.5">
+            <Smartphone className="w-3.5 h-3.5 text-sky-400" />
+            Direct Android App Download (APK) &amp; iOS Share
+          </div>
+          <p className="text-xs text-slate-300 mt-1 break-all font-mono">
+            {DIRECT_APK_URL}
+          </p>
+          <p className="text-[11px] text-slate-400 mt-1">
+            Share this link directly on WhatsApp for Android friends. For iPhone, share{' '}
+            <span className="text-emerald-300">https://strikebusters-cricket-app.onrender.com</span>{' '}
+            (Safari → Add to Home Screen).
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={copyApkLink}
+            className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-semibold text-xs px-3.5 py-2.5 rounded-xl cursor-pointer"
+          >
+            {copiedApk ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+            {copiedApk ? 'Copied!' : 'Copy APK Link'}
+          </button>
+          <a
+            href={DIRECT_APK_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-300 font-semibold text-xs px-3.5 py-2.5 rounded-xl"
+          >
+            Download <ExternalLink className="w-3.5 h-3.5" />
+          </a>
         </div>
       </div>
 

@@ -11,8 +11,10 @@ import {
   Compass,
   Grid2x2,
   X,
+  Download,
 } from 'lucide-react';
-import { apiRequest, getToken, setToken } from './lib/api.js';
+import { App as CapApp } from '@capacitor/app';
+import { apiRequest, getToken, setToken, isNativeApp } from './lib/api.js';
 import { createTeamSocket } from './lib/ws.js';
 import { initials } from './lib/format.js';
 import AuthScreen from './components/AuthScreen.jsx';
@@ -67,6 +69,35 @@ export default function App() {
   const [moreOpen, setMoreOpen] = useState(false);
   const [wsStatus, setWsStatus] = useState('connecting');
   const [isTyping, setIsTyping] = useState(false);
+  const [apkUpdate, setApkUpdate] = useState(null);
+
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    const platform = window.Capacitor?.getPlatform?.();
+    if (platform !== 'android') return;
+
+    (async () => {
+      let currentBuild = 2; // Older APKs before @capacitor/app plugin was added
+      try {
+        const info = await CapApp.getInfo();
+        const parsed = Number(info?.build);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          currentBuild = parsed;
+        }
+      } catch {
+        currentBuild = 2;
+      }
+
+      try {
+        const res = await apiRequest('/api/app-version', { token: '' });
+        if (res?.android && res.android.latest_version_code > currentBuild) {
+          setApkUpdate(res.android);
+        }
+      } catch {
+        // Ignore version check failures offline
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     function onFocusIn(e) {
@@ -269,7 +300,35 @@ export default function App() {
   }
 
   if (!token || !user) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} />;
+    return (
+      <>
+        {apkUpdate && (
+          <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-200">
+            <span className="font-medium">
+              App update v{apkUpdate.latest_version_name} available (fixes keyboard &amp; adds updater)
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={apkUpdate.download_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 bg-amber-400 text-slate-950 font-bold px-2.5 py-1 rounded-lg"
+              >
+                <Download className="w-3.5 h-3.5" /> Update
+              </a>
+              <button
+                type="button"
+                onClick={() => setApkUpdate(null)}
+                className="p-1 text-amber-300 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+        <AuthScreen onAuthenticated={handleAuthenticated} />
+      </>
+    );
   }
 
   const isMoreActive = MOBILE_MORE.some((item) => item.id === activeTab);
@@ -388,6 +447,36 @@ export default function App() {
       {/* Main Content */}
       <main className={`flex-1 md:pl-64 md:pb-8 ${isTyping ? 'pb-4' : 'pb-24'}`}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
+          {apkUpdate && (
+            <div className="mb-4 rounded-2xl bg-amber-500/15 border border-amber-500/35 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-amber-300">
+                  StrikeBusters v{apkUpdate.latest_version_name} App Update Available
+                </div>
+                <div className="text-xs text-slate-300">
+                  Includes Android keyboard fix &amp; 1-tap future update notifications.
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={apkUpdate.download_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs px-3.5 py-2 rounded-xl"
+                >
+                  <Download className="w-4 h-4" />
+                  Update Now
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setApkUpdate(null)}
+                  className="p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
           {activeTab === 'overview' && (
             <Dashboard
               user={user}
