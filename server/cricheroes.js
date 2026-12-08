@@ -243,12 +243,14 @@ function normalizeOvers(val) {
   return match ? match[0] : '0.0';
 }
 
-function mergePlayerStat(map, rawName, partial) {
+function mergePlayerStat(map, rawName, partial, teamName = '') {
   const name = String(rawName || '').trim();
   if (!name || name.length < 2) return;
-  const key = name.toLowerCase();
+  const teamKey = String(teamName || '').trim().toLowerCase();
+  const key = teamKey ? `${teamKey}::${name.toLowerCase()}` : name.toLowerCase();
   const existing = map.get(key) || {
     player_name: name,
+    team_name: String(teamName || '').trim(),
     runs: 0,
     balls_faced: 0,
     fours: 0,
@@ -264,7 +266,12 @@ function mergePlayerStat(map, rawName, partial) {
     run_outs: 0,
     stumpings: 0,
   };
-  map.set(key, { ...existing, ...partial, player_name: existing.player_name });
+  map.set(key, {
+    ...existing,
+    ...partial,
+    player_name: existing.player_name,
+    team_name: existing.team_name || String(teamName || '').trim(),
+  });
 }
 
 function collectPlayersFromJsonObject(obj, playerMap, meta) {
@@ -425,28 +432,30 @@ function cleanExtractedPlayerName(raw) {
     .replace(/\t+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  // Strip leading scorecard row index like "1 ", "12 "
+  s = s.replace(/^\d{1,2}\s+/, '');
   const hasStar = s.includes('*') || /\bnot\s*out\b/i.test(s);
-  // Strip role markers like (c), (wk), (vc)
-  s = s.replace(/\((?:c|wk|vc|captain|sub)\)/gi, ' ');
-  // Cut dismissal description if present (e.g. "c Kiran b Ravi", "c. Kiran b. Ravi", "b Ravi", "lbw b Ravi", "not out", "run out")
+  // Cut dismissal description if present (e.g. "c Kiran b Ravi", "c&b Jaya Sai Kiran", "b Ravi", "not out", "run out")
   const dismissalIdx = s.search(
     /\s+(?:not\s*out|c\.?\s*&\s*b\.?\s+|c\.?\s+|b\.?\s+|lbw\.?\b|st\.?\s+|run\s*out\b|hit\s*wicket\b|retired\b)/i
   );
   if (dismissalIdx > 0) {
     s = s.slice(0, dismissalIdx);
   }
+  // Strip role/batting/location markers like (c), (wk), (RHB), (LHB), (bapatla)
+  s = s.replace(/\s*\([^)]{1,28}\)/g, ' ');
   s = s.replace(/[*†]+/g, '').replace(/\s+/g, ' ').trim();
   return { name: s, notOut: hasStar };
 }
 
 function isNoiseScorecardLine(line) {
-  return /^(?:batters?|batting|bowlers?|bowling|extras|total|did\s*not\s*bat|yet\s*to\s*bat|fall\s*of\s*wickets|powerplay|innings|scorecard|r\s+b\s+4s|o\s+m\s+r\s+w)/i.test(
+  return /^(?:extras|total|did\s*not\s*bat|yet\s*to\s*bat|to\s*bat|powerplay|innings|scorecard|match\s+details|match\s+officials|best\s+performances|playing\s+squad|\d+\/\d+\/\d+,?\s+\d+:\d+)/i.test(
     line.trim()
   );
 }
 
 /**
- * Parses pasted scorecard text from CricHeroes app/web (batting & bowling lines, tabular or multi-line).
+ * Parses pasted scorecard text or CricHeroes PDF text (multi-innings, batting with M column, 10-col bowling).
  */
 export function parseScorecardText(rawText) {
   const lines = String(rawText || '')
@@ -461,6 +470,7 @@ export function parseScorecardText(rawText) {
     .filter(Boolean);
 
   const playerMap = new Map();
+  const teamScores = new Map();
   const meta = {
     opponent: '',
     ground: '',
@@ -474,56 +484,176 @@ export function parseScorecardText(rawText) {
   };
 
   let section = null; // 'batting' | 'bowling' | null
+  let skipBlock = null; // 'best_perf' | 'squad' | 'fow' | null
+  let currentInningsTeam = '';
+  let hasMinutesCol = false;
+  let hasDetailedBowlCols = false;
   let pendingPlayer = null; // { name, notOut }
   let pendingNums = [];
+
+  const getActiveTeamForRow = (kind) => {
+    if (!currentInningsTeam) return '';
+    if (kind === 'batting') return currentInningsTeam;
+    const teams = [meta.teamA, meta.teamB].filter(Boolean);
+    const other = teams.find(
+      (t) => compactName(t) !== compactName(currentInningsTeam)
+    );
+    return other || `__against__:${currentInningsTeam}`;
+  };
 
   const flushPendingNums = () => {
     if (!pendingPlayer || pendingNums.length < 4) {
       pendingNums = [];
       return;
     }
-    const [n0, n1, n2, n3, , n5 = 0, n6 = 0] = pendingNums;
+    const n0 = pendingNums[0];
+    const n1 = pendingNums[1];
+    const n2 = pendingNums[2];
+    const n3 = pendingNums[3];
     const looksLikeOvers = String(n0).includes('.') && Number(n1) <= 10 && Number(n3) <= 10;
     if (section === 'bowling' || (section !== 'batting' && looksLikeOvers)) {
-      mergePlayerStat(playerMap, pendingPlayer.name, {
-        overs_bowled: normalizeOvers(n0),
-        maidens: Number(n1) || 0,
-        runs_conceded: Number(n2) || 0,
-        wickets: Number(n3) || 0,
-        wides: Number(n5) || 0,
-        no_balls: Number(n6) || 0,
-      });
+      const wd = hasDetailedBowlCols && pendingNums.length >= 9 ? pendingNums[7] : pendingNums[5] || 0;
+      const nb = hasDetailedBowlCols && pendingNums.length >= 9 ? pendingNums[8] : pendingNums[6] || 0;
+      mergePlayerStat(
+        playerMap,
+        pendingPlayer.name,
+        {
+          overs_bowled: normalizeOvers(n0),
+          maidens: Number(n1) || 0,
+          runs_conceded: Number(n2) || 0,
+          wickets: Number(n3) || 0,
+          wides: Number(wd) || 0,
+          no_balls: Number(nb) || 0,
+        },
+        getActiveTeamForRow('bowling')
+      );
     } else {
-      mergePlayerStat(playerMap, pendingPlayer.name, {
-        runs: Number(n0) || 0,
-        balls_faced: Number(n1) || 0,
-        fours: Number(n2) || 0,
-        sixes: Number(n3) || 0,
-        not_out: pendingPlayer.notOut,
-      });
+      const f4 = hasMinutesCol && pendingNums.length >= 5 ? pendingNums[3] : n2;
+      const s6 = hasMinutesCol && pendingNums.length >= 5 ? pendingNums[4] : n3;
+      mergePlayerStat(
+        playerMap,
+        pendingPlayer.name,
+        {
+          runs: Number(n0) || 0,
+          balls_faced: Number(n1) || 0,
+          fours: Number(f4) || 0,
+          sixes: Number(s6) || 0,
+          not_out: pendingPlayer.notOut,
+        },
+        getActiveTeamForRow('batting')
+      );
     }
     pendingPlayer = null;
     pendingNums = [];
   };
 
   for (const line of lines) {
-    // Section switches
-    if (/^(?:batters?|batting)\b/i.test(line) || /\bR\s+B\s+4s\s+6s\b/i.test(line)) {
+    // 1. Detect Best Performances / Playing Squad / Fall of Wickets non-scorecard sections
+    if (/^Best\s+Performances/i.test(line)) {
       flushPendingNums();
       pendingPlayer = null;
-      section = 'batting';
+      skipBlock = 'best_perf';
       continue;
     }
-    if (/^(?:bowlers?|bowling)\b/i.test(line) || /\bO\s+M\s+R\s+W\b/i.test(line)) {
+    if (/^Playing\s+Squad/i.test(line)) {
       flushPendingNums();
       pendingPlayer = null;
-      section = 'bowling';
+      skipBlock = 'squad';
+      continue;
+    }
+    if (/^(?:Fall\s+of\s+Wickets|To\s+Bat\s*:)/i.test(line)) {
+      flushPendingNums();
+      pendingPlayer = null;
+      skipBlock = 'fow';
       continue;
     }
 
-    // Match summary hints (e.g. "Vikings Of Guntur vs Strike Busters" and scores like "165/5 (20.0)")
+    // 2. Detect Innings Banner (e.g. "Strike busters 173/11 (23.0 Ov) (1st Innings) ...")
+    const inningsMatch = line.match(
+      /^(.+?)\s+(\d+\/\d+\s*\([^)]+\))\s*\((?:[^)]*Innings[^)]*)\)/i
+    );
+    if (inningsMatch) {
+      flushPendingNums();
+      pendingPlayer = null;
+      skipBlock = null;
+      section = null;
+      currentInningsTeam = inningsMatch[1].trim();
+      const innScore = inningsMatch[2].trim();
+      teamScores.set(compactName(currentInningsTeam), {
+        team: currentInningsTeam,
+        score: innScore,
+      });
+      if (!meta.teamA) {
+        meta.teamA = currentInningsTeam;
+        meta.scoreA = innScore;
+      } else if (compactName(meta.teamA) !== compactName(currentInningsTeam) && !meta.teamB) {
+        meta.teamB = currentInningsTeam;
+        meta.scoreB = innScore;
+      }
+      continue;
+    }
+
+    // 3. Detect Batting / Bowling table headers
+    if (
+      /^(?:No\s+)?(?:Batsman|Batters?|Batting)\b/i.test(line) ||
+      /\bR\s+B\s+(?:M\s+)?4s\s+6s\b/i.test(line)
+    ) {
+      if (skipBlock === 'best_perf') continue;
+      flushPendingNums();
+      pendingPlayer = null;
+      skipBlock = null;
+      section = 'batting';
+      hasMinutesCol = /\bR\s+B\s+M\s+4s\s+6s\b/i.test(line);
+      continue;
+    }
+    if (
+      /^(?:No\s+)?(?:Bowler|Bowlers?|Bowling)\b/i.test(line) ||
+      /\bO\s+M\s+R\s+W\b/i.test(line)
+    ) {
+      if (skipBlock === 'best_perf') continue;
+      flushPendingNums();
+      pendingPlayer = null;
+      skipBlock = null;
+      section = 'bowling';
+      hasDetailedBowlCols = /\bO\s+M\s+R\s+W\s+0s\s+4s\s+6s\s+WD\s+NB\b/i.test(line);
+      continue;
+    }
+
+    // 4. Metadata extraction (Ground, Date, Result, Total scores)
+    const groundMatch = line.match(/^Ground\s+(.+)/i);
+    if (groundMatch && !meta.ground) {
+      meta.ground = groundMatch[1].replace(/,\s*$/, '').trim();
+      continue;
+    }
+    const dateMatch = line.match(/^Date\s+(\d{4}-\d{2}-\d{2})/i);
+    if (dateMatch) {
+      meta.match_date = dateMatch[1];
+      continue;
+    }
+    const totalTeamMatch = line.match(/^(?:Total\s+)?(.+?)\s+(\d+\/\d+\s*\([^)]+\))$/i);
+    if (
+      totalTeamMatch &&
+      !/\bwon by\b/i.test(line) &&
+      /[A-Za-z]{2,}/.test(totalTeamMatch[1]) &&
+      !/^\d+\/\d+/.test(totalTeamMatch[1].trim())
+    ) {
+      const tName = totalTeamMatch[1].replace(/^Total\s+/i, '').trim();
+      const tScore = totalTeamMatch[2].trim();
+      if (tName && !/^Total/i.test(tName)) {
+        teamScores.set(compactName(tName), { team: tName, score: tScore });
+        if (!meta.teamA) {
+          meta.teamA = tName;
+          meta.scoreA = tScore;
+        } else if (compactName(meta.teamA) !== compactName(tName) && !meta.teamB) {
+          meta.teamB = tName;
+          meta.scoreB = tScore;
+        }
+      }
+      continue;
+    }
+
     const vsLine = line.match(/^(.+?)\s+vs\s+(.+)$/i);
-    if (vsLine && !meta.teamA && line.length < 90) {
+    if (vsLine && !meta.teamA && !/\bToss\b/i.test(line) && line.length < 90) {
       meta.teamA = vsLine[1].trim();
       meta.teamB = vsLine[2].replace(/[-|•].*$/, '').trim();
       if (!meta.opponent) meta.opponent = meta.teamB;
@@ -533,18 +663,18 @@ export function parseScorecardText(rawText) {
       if (!meta.scoreA) meta.scoreA = sc;
       else if (!meta.scoreB && sc !== meta.scoreA) meta.scoreB = sc;
     }
-    const wonLine = line.match(/(.+?\bwon by\b.+)/i);
+    const wonLine = line.replace(/^Result\s+/i, '').match(/(.+?\bwon by\b.+)/i);
     if (wonLine && !meta.margin) {
       meta.margin = wonLine[1].trim();
     }
 
-    if (isNoiseScorecardLine(line)) {
+    if (skipBlock || isNoiseScorecardLine(line)) {
       flushPendingNums();
       pendingPlayer = null;
       continue;
     }
 
-    // Single-number line (when mobile browser splits table columns across lines)
+    // 5. Single-number line (when mobile browser splits table columns across lines)
     if (pendingPlayer && /^\d+(?:\.\d+)?$/.test(line)) {
       pendingNums.push(line);
       if (pendingNums.length >= 5) {
@@ -553,53 +683,63 @@ export function parseScorecardText(rawText) {
       continue;
     }
 
-    // Numbers-only row for pendingPlayer (e.g. "45 28 5 2 160.71" or "4.0 0 22 3 5.50")
+    // Numbers-only row for pendingPlayer
     if (
       pendingPlayer &&
-      /^\d+(?:\.\d+)?(?:\s+\d+(?:\.\d+)?){3,6}$/.test(line)
+      /^\d+(?:\.\d+)?(?:\s+\d+(?:\.\d+)?){3,10}$/.test(line)
     ) {
       pendingNums = line.split(/\s+/);
       flushPendingNums();
       continue;
     }
 
-    // Batting line with parens: e.g. "Rohit Sharma* 71 (46) 8 3" or "Gopi guduru b Ravi 45 (28) 5 2"
+    // Batting line with parens: e.g. "Rohit Sharma* 71 (46) 8 3"
     const batParen = line.match(
       /^(.+?)\s+(\d{1,3})\s*\((\d{1,3})\)(?:\s+(\d{1,2})\s+(\d{1,2}))?(?:\s+\d+(?:\.\d+)?)?$/
     );
-    if (batParen && /[A-Za-z]{2,}/.test(batParen[1])) {
+    if (batParen && /(?:[A-Za-z]\s*){2,}/.test(batParen[1])) {
       flushPendingNums();
       pendingPlayer = null;
       const [, prefix, runs, balls, fours = '0', sixes = '0'] = batParen;
       const cleaned = cleanExtractedPlayerName(prefix);
       if (cleaned.name.length >= 2) {
-        mergePlayerStat(playerMap, cleaned.name, {
-          runs: Number(runs),
-          balls_faced: Number(balls),
-          fours: Number(fours),
-          sixes: Number(sixes),
-          not_out: cleaned.notOut,
-        });
+        mergePlayerStat(
+          playerMap,
+          cleaned.name,
+          {
+            runs: Number(runs),
+            balls_faced: Number(balls),
+            fours: Number(fours),
+            sixes: Number(sixes),
+            not_out: cleaned.notOut,
+          },
+          getActiveTeamForRow('batting')
+        );
       }
       continue;
     }
 
-    // Dash-separated bowling figure: "Vikram Rao 4.0-0-24-2" or "4-0-24-2"
+    // Dash-separated bowling figure: "Vikram Rao 4.0-0-24-2"
     const bowlDash = line.match(
       /^(.+?)\s+(\d+(?:\.[0-5])?)-(\d{1,2})-(\d{1,3})-(\d{1,2})\b/
     );
-    if (bowlDash && /[A-Za-z]{2,}/.test(bowlDash[1])) {
+    if (bowlDash && /(?:[A-Za-z]\s*){2,}/.test(bowlDash[1])) {
       flushPendingNums();
       pendingPlayer = null;
       const [, prefix, overs, maidens, runsConceded, wickets] = bowlDash;
       const cleaned = cleanExtractedPlayerName(prefix);
       if (cleaned.name.length >= 2) {
-        mergePlayerStat(playerMap, cleaned.name, {
-          overs_bowled: normalizeOvers(overs),
-          maidens: Number(maidens),
-          runs_conceded: Number(runsConceded),
-          wickets: Number(wickets),
-        });
+        mergePlayerStat(
+          playerMap,
+          cleaned.name,
+          {
+            overs_bowled: normalizeOvers(overs),
+            maidens: Number(maidens),
+            runs_conceded: Number(runsConceded),
+            wickets: Number(wickets),
+          },
+          getActiveTeamForRow('bowling')
+        );
       }
       continue;
     }
@@ -608,49 +748,70 @@ export function parseScorecardText(rawText) {
     const bowlSlash = line.match(
       /^(.+?)\s+(\d{1,2})\/(\d{1,3})\s*\((\d+(?:\.[0-5])?)\)/
     );
-    if (bowlSlash && /[A-Za-z]{2,}/.test(bowlSlash[1])) {
+    if (bowlSlash && /(?:[A-Za-z]\s*){2,}/.test(bowlSlash[1])) {
       flushPendingNums();
       pendingPlayer = null;
       const [, prefix, wickets, runsConceded, overs] = bowlSlash;
       const cleaned = cleanExtractedPlayerName(prefix);
       if (cleaned.name.length >= 2) {
-        mergePlayerStat(playerMap, cleaned.name, {
-          overs_bowled: normalizeOvers(overs),
-          runs_conceded: Number(runsConceded),
-          wickets: Number(wickets),
-        });
+        mergePlayerStat(
+          playerMap,
+          cleaned.name,
+          {
+            overs_bowled: normalizeOvers(overs),
+            runs_conceded: Number(runsConceded),
+            wickets: Number(wickets),
+          },
+          getActiveTeamForRow('bowling')
+        );
       }
       continue;
     }
 
-    // Single-line row ending with 4..7 stat numbers (supports dismissal text in middle & 6-col batting with 0s + SR!)
-    const rowTail = line.match(
-      /^(.+?)\s+(\d+(?:\.[0-5])?)\s+(\d{1,3})\s+(\d{1,3})\s+(\d{1,2})(?:\s+(\d+(?:\.\d+)?))?(?:\s+(\d+(?:\.\d+)?))?(?:\s+(\d+(?:\.\d+)?))?$/
+    // Generic row ending with 4..11 numeric stats (handles 6-col batting with M, and 10-col CricHeroes bowling!)
+    const rowMulti = line.match(
+      /^(.+?)\s+(\d+(?:\.\d+)?(?:\s+\d+(?:\.\d+)?){3,10})$/
     );
-    if (rowTail && /[A-Za-z]{2,}/.test(rowTail[1])) {
+    if (rowMulti && /(?:[A-Za-z]\s*){2,}/.test(rowMulti[1])) {
       flushPendingNums();
       pendingPlayer = null;
-      const [, prefix, n0, n1, n2, n3, , n5 = '0', n6 = '0'] = rowTail;
+      const prefix = rowMulti[1];
+      const nums = rowMulti[2].trim().split(/\s+/);
       const cleaned = cleanExtractedPlayerName(prefix);
       if (cleaned.name.length >= 2) {
-        const looksLikeOvers = n0.includes('.') && Number(n1) <= 10 && Number(n3) <= 10;
+        const looksLikeOvers =
+          nums[0].includes('.') && Number(nums[1]) <= 10 && Number(nums[3]) <= 10;
         if (section === 'bowling' || (section !== 'batting' && looksLikeOvers)) {
-          mergePlayerStat(playerMap, cleaned.name, {
-            overs_bowled: normalizeOvers(n0),
-            maidens: Number(n1),
-            runs_conceded: Number(n2),
-            wickets: Number(n3),
-            wides: Number(n5),
-            no_balls: Number(n6),
-          });
+          const wd = hasDetailedBowlCols && nums.length >= 9 ? nums[7] : nums[5] || 0;
+          const nb = hasDetailedBowlCols && nums.length >= 9 ? nums[8] : nums[6] || 0;
+          mergePlayerStat(
+            playerMap,
+            cleaned.name,
+            {
+              overs_bowled: normalizeOvers(nums[0]),
+              maidens: Number(nums[1]) || 0,
+              runs_conceded: Number(nums[2]) || 0,
+              wickets: Number(nums[3]) || 0,
+              wides: Number(wd) || 0,
+              no_balls: Number(nb) || 0,
+            },
+            getActiveTeamForRow('bowling')
+          );
         } else {
-          mergePlayerStat(playerMap, cleaned.name, {
-            runs: Number(n0),
-            balls_faced: Number(n1),
-            fours: Number(n2),
-            sixes: Number(n3),
-            not_out: cleaned.notOut,
-          });
+          const f4 = hasMinutesCol && nums.length >= 5 ? nums[3] : nums[2];
+          const s6 = hasMinutesCol && nums.length >= 5 ? nums[4] : nums[3];
+          mergePlayerStat(
+            playerMap,
+            cleaned.name,
+            {
+              runs: Number(nums[0]) || 0,
+              balls_faced: Number(nums[1]) || 0,
+              fours: Number(f4) || 0,
+              sixes: Number(s6) || 0,
+              not_out: cleaned.notOut,
+            },
+            getActiveTeamForRow('batting')
+          );
         }
       }
       continue;
@@ -659,7 +820,7 @@ export function parseScorecardText(rawText) {
     // Multi-line block: dismissal line following a pending player name
     if (
       pendingPlayer &&
-      /^(?:not\s*out|c\s*&\s*b\b|c\s+|b\s+|lbw\b|st\s+|run\s*out\b|retired\b|hit\s*wicket\b)/i.test(
+      /^(?:not\s*out|c\.?\s*&\s*b\.?\b|c\.?\s+|b\.?\s+|lbw\.?\b|st\.?\s+|run\s*out\b|retired\b|hit\s*wicket\b)/i.test(
         line
       )
     ) {
@@ -668,7 +829,11 @@ export function parseScorecardText(rawText) {
     }
 
     // Otherwise, if line looks like a standalone player name, buffer it for the following stats lines
-    if (/^[A-Za-z][A-Za-z\s.'()*†-]{1,36}$/.test(line) && !/\bvs\b/i.test(line)) {
+    if (
+      section &&
+      /^[A-Za-z][A-Za-z\s.'()*†-]{1,36}$/.test(line) &&
+      !/\bvs\b/i.test(line)
+    ) {
       flushPendingNums();
       const cleaned = cleanExtractedPlayerName(line);
       if (cleaned.name.length >= 2) {
@@ -680,21 +845,78 @@ export function parseScorecardText(rawText) {
 
   flushPendingNums();
 
+  // Resolve any temporary "__against__:<team>" tags now that both teamA & teamB are known,
+  // and merge batting + bowling records for the same player & team.
+  const allTeams = [meta.teamA, meta.teamB].filter(Boolean);
+  const resolvedMap = new Map();
+  for (const p of playerMap.values()) {
+    let resolvedTeam = p.team_name || '';
+    if (resolvedTeam.startsWith('__against__:')) {
+      const battingTeam = resolvedTeam.slice('__against__:'.length);
+      resolvedTeam =
+        allTeams.find((t) => compactName(t) !== compactName(battingTeam)) || '';
+    }
+    const key = resolvedTeam
+      ? `${compactName(resolvedTeam)}::${p.player_name.toLowerCase()}`
+      : p.player_name.toLowerCase();
+    const prev = resolvedMap.get(key);
+    if (!prev) {
+      resolvedMap.set(key, { ...p, team_name: resolvedTeam });
+    } else {
+      resolvedMap.set(key, {
+        ...prev,
+        team_name: resolvedTeam || prev.team_name,
+        runs: p.runs || prev.runs,
+        balls_faced: p.balls_faced || prev.balls_faced,
+        fours: p.fours || prev.fours,
+        sixes: p.sixes || prev.sixes,
+        not_out: Boolean(p.not_out || prev.not_out),
+        overs_bowled:
+          p.overs_bowled && p.overs_bowled !== '0.0'
+            ? p.overs_bowled
+            : prev.overs_bowled,
+        maidens: p.maidens || prev.maidens,
+        runs_conceded: p.runs_conceded || prev.runs_conceded,
+        wickets: p.wickets || prev.wickets,
+        wides: p.wides || prev.wides,
+        no_balls: p.no_balls || prev.no_balls,
+      });
+    }
+  }
+
   return {
     meta,
-    players: [...playerMap.values()],
+    players: [...resolvedMap.values()],
   };
 }
 
 function tokenizeName(name) {
-  return String(name || '')
+  const rawTokens = String(name || '')
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter(Boolean);
+
+  // Collapse runs of 3+ single letters (e.g. "V I J A Y" -> "vijay")
+  const collapsed = [];
+  let i = 0;
+  while (i < rawTokens.length) {
+    if (rawTokens[i].length === 1) {
+      let j = i;
+      while (j < rawTokens.length && rawTokens[j].length === 1) j += 1;
+      if (j - i >= 3) {
+        collapsed.push(rawTokens.slice(i, j).join(''));
+        i = j;
+        continue;
+      }
+    }
+    collapsed.push(rawTokens[i]);
+    i += 1;
+  }
+  return collapsed;
 }
 
-function compactName(name) {
+export function compactName(name) {
   return String(name || '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
@@ -707,7 +929,7 @@ function scoreNameMatch(playerName, memberName) {
   const mComp = compactName(memberName);
   if (!pComp || !mComp) return 0;
 
-  // 1. Exact full name or exact space-stripped match ("nagasai" <-> "Naga sai")
+  // 1. Exact full name or exact space-stripped match ("nagasai" <-> "Naga sai", "V I J A Y" <-> "Vijay")
   if (pClean === mClean || pComp === mComp) {
     return 100;
   }
@@ -716,7 +938,7 @@ function scoreNameMatch(playerName, memberName) {
   const mTokens = tokenizeName(memberName);
   if (pTokens.length === 0 || mTokens.length === 0) return 0;
 
-  // 2. Leading multi-word join match (e.g. "Nagasai K" <-> "Naga Sai", or "Naga Sai Guduru" <-> "Nagasai")
+  // 2. Leading multi-word join match (e.g. "Nagasai" <-> "naga sai venkatesh", "Nagasai K" <-> "Naga sai")
   if (mComp.length >= 5 && pTokens[0] === mComp) return 90;
   if (pComp.length >= 5 && mTokens[0] === pComp) return 90;
   if (mComp.length >= 5 && pTokens.length >= 2 && `${pTokens[0]}${pTokens[1]}` === mComp) return 90;
@@ -733,11 +955,20 @@ function scoreNameMatch(playerName, memberName) {
     }
   }
 
-  // 4. Exact first-name match (>= 4 chars) without substring prefix guesses (so "Ravi" never matches "Ravindra")
+  // 4. Strong first-name prefix match (>= 5 chars shorter token: e.g. "Malli" <-> "Mallikarjuna", "Vijay" <-> "Vijay Kumar")
+  // Note: 4-char names like "Ravi" stay excluded here so "Ravi" NEVER falsely matches "Ravindra Bhaskar".
   const pFirst = pTokens[0];
   const mFirst = mTokens[0];
-  if (pFirst && mFirst && pFirst.length >= 4 && pFirst === mFirst) {
-    return 60;
+  if (pFirst && mFirst) {
+    if (pFirst.length >= 4 && pFirst === mFirst) {
+      return 60;
+    }
+    if (
+      Math.min(pFirst.length, mFirst.length) >= 5 &&
+      (pFirst.startsWith(mFirst) || mFirst.startsWith(pFirst))
+    ) {
+      return 55;
+    }
   }
 
   return 0;

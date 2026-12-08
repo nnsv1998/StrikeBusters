@@ -188,6 +188,52 @@ test('parseCricHeroesHtml and parseScorecardText extract match and player stats'
   assert.equal(regressionMatch[1].matched_user_id, null);
   assert.equal(regressionMatch[2].matched_user_id, null);
   assert.equal(regressionMatch[3].matched_user_id, null);
+
+  // Full 2-innings CricHeroes PDF layout (M column, 10-col bowling, V I J A Y, Malli -> Mallikarjuna, Ravi -> Ravi Teja, Nagasai -> naga sai venkatesh)
+  const fullPdfSample = `
+    Best Performances - Batsmen Best Performances - Bowlers
+    Players Name R B 4s 6s SR Players Name O M R W Eco
+    Ravindra Bhaskar 87 42 12 4 207.14 Jaya Sai Kiran 6.0 0 46 4 7.67
+    Vikings of Guntur 398/8 (30.0 Ov) (1st Innings) Ravindra Bhaskar (Vikings of Guntur)
+    No Batsman Status R B M 4s 6s SR
+    4 Ravindra Bhaskar (c) (RHB) c Achyiuth Thulluri b Ravi Rock 87 42 69 12 4 207.14
+    No Bowler O M R W 0s 4s 6s WD NB Eco
+    1 Gopi Guduru 5 0 55 0 14 5 3 4 0 11.00
+    2 Ravi Rock 4 0 47 1 8 8 1 2 0 11.75
+    3 Nagasai 3 0 59 0 3 9 2 5 0 19.67
+    7 V I J A Y 1 0 19 0 2 3 1 1 0 19.00
+    8 Mallikarjuna Rao(bapatla) 4 0 66 1 6 5 5 4 2 16.50
+    Strike busters 173/11 (23.0 Ov) (1st Innings) Jayasai Yasam (Strike busters)
+    No Batsman Status R B M 4s 6s SR
+    1 Dr Manikandan Samba (LHB) c Tamma Kumar b vamsi kiran 42 49 100 8 0 85.71
+    3 V I J A Y (RHB) b vamsi kiran 5 5 12 1 0 100.00
+    7 Gopi Guduru (RHB) c Rajasekhara Reddy b TARUN MESSI 9 9 16 0 1 100.00
+    8 Ravi Rock (RHB) b TARUN MESSI 4 2 1 1 0 200.00
+    9 Nagasai (RHB) c vamsi kiran b Tamma Kumar 17 25 41 1 0 68.00
+    12 Mallikarjuna Rao(bapatla) (RHB) c Pavan b Tamma Kumar 0 4 1 0 0 0.00
+  `;
+  const fullPdfParsed = parseScorecardText(fullPdfSample);
+  const sbOnly = fullPdfParsed.players.filter((p) => p.team_name === 'Strike busters');
+  assert.equal(sbOnly.length, 6);
+  const sbMatched = matchPlayersToSquad(sbOnly, [
+    { id: 'u1', name: 'naga sai venkatesh' },
+    { id: 'u2', name: 'Ravi Teja' },
+    { id: 'u3', name: 'Gopi Krishna' },
+    { id: 'u4', name: 'Malli' },
+    { id: 'u5', name: 'Vijay Kumar' },
+    { id: 'u6', name: 'Ravindra Bhaskar' },
+  ]);
+  const vijay = sbMatched.find((p) => p.player_name === 'V I J A Y');
+  assert.equal(vijay.matched_user_id, 'u5');
+  assert.equal(vijay.runs, 5);
+  assert.equal(vijay.fours, 1);
+  assert.equal(vijay.overs_bowled, '1');
+  assert.equal(vijay.runs_conceded, 19);
+  assert.equal(vijay.wides, 1);
+  assert.equal(sbMatched.find((p) => p.player_name === 'Mallikarjuna Rao').matched_user_id, 'u4');
+  assert.equal(sbMatched.find((p) => p.player_name === 'Nagasai').matched_user_id, 'u1');
+  assert.equal(sbMatched.find((p) => p.player_name === 'Ravi Rock').matched_user_id, 'u2');
+  assert.equal(sbMatched.find((p) => p.player_name === 'Gopi Guduru').matched_user_id, 'u3');
 });
 
 test('getPersonalizedCoachPlan tailors skills and exercises by role and bowling style', () => {

@@ -4,6 +4,7 @@ import { getDb } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { broadcastToTeam } from '../ws.js';
 import {
+  compactName,
   extractCricHeroesUrl,
   fetchCricHeroesPage,
   parseCricHeroesHtml,
@@ -531,6 +532,8 @@ router.post('/parse-cricheroes', async (req, res) => {
       teamB: textParsed.meta.teamB || parsed.meta.teamB,
       scoreA: textParsed.meta.scoreA || parsed.meta.scoreA,
       scoreB: textParsed.meta.scoreB || parsed.meta.scoreB,
+      ground: textParsed.meta.ground || parsed.meta.ground,
+      match_date: textParsed.meta.match_date || parsed.meta.match_date,
       opponent: textParsed.meta.opponent || parsed.meta.opponent,
       margin: textParsed.meta.margin || parsed.meta.margin,
     };
@@ -540,27 +543,65 @@ router.post('/parse-cricheroes', async (req, res) => {
     }
   }
 
-  // Determine opponent & scores relative to our team name
-  const ourLower = (team?.name || '').toLowerCase();
+  // Determine opponent, our team, scores & match result relative to our club name
+  const clubComp = compactName((team?.name || '').replace(/\bXI\b/gi, ''));
   const teamA = parsed.meta.teamA || '';
   const teamB = parsed.meta.teamB || '';
+  const teamAComp = compactName(teamA);
+  const teamBComp = compactName(teamB);
+  const matchesClub = (tComp) =>
+    Boolean(
+      clubComp &&
+        tComp &&
+        (tComp === clubComp ||
+          tComp.includes(clubComp) ||
+          clubComp.includes(tComp))
+    );
+
+  let ourTeamName = '';
   let opponent = parsed.meta.opponent || teamB || teamA || '';
   let team_score = parsed.meta.scoreA || '';
   let opponent_score = parsed.meta.scoreB || '';
 
-  if (teamA && teamB && ourLower) {
-    const aMatchesUs = teamA.toLowerCase().includes(ourLower.split(' ')[0]);
-    const bMatchesUs = teamB.toLowerCase().includes(ourLower.split(' ')[0]);
+  if (teamA && teamB && clubComp) {
+    const aMatchesUs = matchesClub(teamAComp);
+    const bMatchesUs = matchesClub(teamBComp);
     if (bMatchesUs && !aMatchesUs) {
+      ourTeamName = teamB;
       opponent = teamA;
       team_score = parsed.meta.scoreB || '';
       opponent_score = parsed.meta.scoreA || '';
-    } else {
+    } else if (aMatchesUs && !bMatchesUs) {
+      ourTeamName = teamA;
       opponent = teamB;
     }
   }
 
-  const matchedPlayers = matchPlayersToSquad(parsed.players, members);
+  // If the scorecard contained both innings & we identified our club, keep only our team's players
+  let relevantPlayers = parsed.players;
+  if (ourTeamName && parsed.players.some((p) => p.team_name)) {
+    const ourComp = compactName(ourTeamName);
+    const filtered = parsed.players.filter((p) => compactName(p.team_name) === ourComp);
+    if (filtered.length > 0) {
+      relevantPlayers = filtered;
+    }
+  }
+
+  const marginLower = String(parsed.meta.margin || '').toLowerCase();
+  let matchResult = 'won';
+  if (/\btied\b/i.test(marginLower)) {
+    matchResult = 'tied';
+  } else if (/\bno\s*result\b|\babandoned\b/i.test(marginLower)) {
+    matchResult = 'no_result';
+  } else if (
+    opponent &&
+    marginLower.includes('won by') &&
+    compactName(marginLower).startsWith(compactName(opponent))
+  ) {
+    matchResult = 'lost';
+  }
+
+  const matchedPlayers = matchPlayersToSquad(relevantPlayers, members);
 
   res.json({
     warning: urlWarning,
@@ -572,7 +613,7 @@ router.post('/parse-cricheroes', async (req, res) => {
       format: parsed.meta.format || 'T20',
       team_score,
       opponent_score,
-      result: /won/i.test(parsed.meta.margin) ? 'won' : 'won',
+      result: matchResult,
       margin: parsed.meta.margin || '',
       notes: parsed.meta.notes || (resolvedUrl ? `CricHeroes: ${resolvedUrl}` : ''),
     },
