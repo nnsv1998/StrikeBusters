@@ -1256,13 +1256,13 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
             <form onSubmit={handleExtractCricHeroes} className="space-y-3">
               <div>
                 <label className="block text-xs text-slate-300 mb-1">
-                  CricHeroes Match / Scorecard URL
+                  CricHeroes Match / Scorecard Link (or shared WhatsApp message)
                 </label>
                 <input
-                  type="url"
+                  type="text"
                   value={chUrl}
                   onChange={(e) => setChUrl(e.target.value)}
-                  placeholder="https://cricheroes.com/scorecard/..."
+                  placeholder="https://crhero.link/... or https://cricheroes.com/scorecard/..."
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
                 />
               </div>

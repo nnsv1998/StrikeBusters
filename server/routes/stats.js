@@ -4,7 +4,8 @@ import { getDb } from '../db.js';
 import { requireAuth } from '../auth.js';
 import { broadcastToTeam } from '../ws.js';
 import {
-  isValidCricHeroesUrl,
+  extractCricHeroesUrl,
+  fetchCricHeroesPage,
   parseCricHeroesHtml,
   parseScorecardText,
   matchPlayersToSquad,
@@ -474,34 +475,31 @@ router.post('/parse-cricheroes', async (req, res) => {
   };
   let urlWarning = '';
 
+  let resolvedUrl = '';
   if (trimmedUrl) {
-    if (!isValidCricHeroesUrl(trimmedUrl)) {
+    resolvedUrl = extractCricHeroesUrl(trimmedUrl) || '';
+    if (!resolvedUrl) {
       return res.status(400).json({
-        error: 'Please enter a valid CricHeroes link (cricheroes.com or cricheroes.in).',
+        error:
+          'Please enter a valid CricHeroes link (cricheroes.com, cricheroes.in, crhero.link, crich.in, or WhatsApp share text with the link).',
       });
     }
 
     try {
-      const resp = await fetch(trimmedUrl, {
-        signal: AbortSignal.timeout(10000),
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-          Accept: 'text/html,application/xhtml+xml',
-        },
-      });
-      const html = await resp.text();
-      if (
-        resp.status === 403 ||
-        html.includes('cf-browser-verification') ||
-        html.includes('Just a moment')
-      ) {
+      const fetched = await fetchCricHeroesPage(resolvedUrl);
+      if (fetched.unsafeRedirect) {
+        return res.status(400).json({
+          error: 'Link redirected outside CricHeroes. Please paste the direct CricHeroes URL or scorecard text.',
+        });
+      }
+      resolvedUrl = fetched.finalUrl || resolvedUrl;
+      if (fetched.blocked) {
         urlWarning =
           'CricHeroes blocked automated link reading for this match—paste the scorecard text below to extract all players instantly.';
-      } else if (!resp.ok) {
-        urlWarning = `CricHeroes returned HTTP ${resp.status}. You can paste the scorecard text below instead.`;
+      } else if (fetched.status < 200 || fetched.status >= 300) {
+        urlWarning = `CricHeroes returned HTTP ${fetched.status}. You can paste the scorecard text below instead.`;
       } else {
-        parsed = parseCricHeroesHtml(html, trimmedUrl);
+        parsed = parseCricHeroesHtml(fetched.html, resolvedUrl);
         if (parsed.players.length === 0) {
           urlWarning =
             'Loaded match details from the link, but CricHeroes loads player tables dynamically—if players are missing, paste the scorecard text below.';
@@ -509,6 +507,17 @@ router.post('/parse-cricheroes', async (req, res) => {
       }
     } catch (err) {
       urlWarning = `Could not fetch CricHeroes link (${err.message}). Paste the scorecard text below instead.`;
+    }
+  }
+
+  // Also check share message text around the URL for team/result hints if missing
+  if (trimmedUrl && !parsed.meta.teamA && !parsed.meta.opponent) {
+    const shareTextParsed = parseScorecardText(trimmedUrl);
+    if (shareTextParsed.meta.opponent) {
+      parsed.meta.opponent = shareTextParsed.meta.opponent;
+    }
+    if (shareTextParsed.meta.margin && !parsed.meta.margin) {
+      parsed.meta.margin = shareTextParsed.meta.margin;
     }
   }
 
@@ -557,7 +566,7 @@ router.post('/parse-cricheroes', async (req, res) => {
       opponent_score,
       result: /won/i.test(parsed.meta.margin) ? 'won' : 'won',
       margin: parsed.meta.margin || '',
-      notes: parsed.meta.notes || (trimmedUrl ? `CricHeroes: ${trimmedUrl}` : ''),
+      notes: parsed.meta.notes || (resolvedUrl ? `CricHeroes: ${resolvedUrl}` : ''),
     },
     extracted_players: matchedPlayers,
   });

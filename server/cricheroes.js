@@ -2,23 +2,158 @@
  * Safe parser for CricHeroes scorecard URLs and copied CricHeroes scorecard text.
  */
 
-const ALLOWED_HOSTS = new Set([
+const EXACT_ALLOWED_HOSTS = new Set([
   'cricheroes.com',
-  'www.cricheroes.com',
   'cricheroes.in',
-  'www.cricheroes.in',
+  'crhero.link',
+  'crich.in',
+  'cricheroes.page.link',
+  'cricheroes.app.link',
+  'cricheroes.onelink.me',
 ]);
+
+export function isAllowedCricHeroesHost(hostname) {
+  const h = String(hostname || '')
+    .toLowerCase()
+    .replace(/\.$/, '');
+  if (!h) return false;
+  if (EXACT_ALLOWED_HOSTS.has(h)) return true;
+  return (
+    h.endsWith('.cricheroes.com') ||
+    h.endsWith('.cricheroes.in') ||
+    h.endsWith('.crhero.link') ||
+    h.endsWith('.crich.in')
+  );
+}
 
 export function isValidCricHeroesUrl(rawUrl) {
   try {
     const parsed = new URL(String(rawUrl || '').trim());
     return (
       (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
-      ALLOWED_HOSTS.has(parsed.hostname.toLowerCase())
+      isAllowedCricHeroesHost(parsed.hostname)
     );
   } catch {
     return false;
   }
+}
+
+/**
+ * Extracts and validates a CricHeroes URL from a raw link or WhatsApp/app share message.
+ */
+export function extractCricHeroesUrl(rawInput) {
+  const text = String(rawInput || '').trim();
+  if (!text) return null;
+
+  const cleanCandidate = (raw) =>
+    String(raw || '')
+      .trim()
+      .replace(/[.,);!?"']+$/, '');
+
+  // 1. Look for explicit http(s) URLs anywhere in pasted share text
+  const urlMatches = text.match(/https?:\/\/[^\s<>"']+/gi) || [];
+  for (const raw of urlMatches) {
+    const cleaned = cleanCandidate(raw);
+    if (isValidCricHeroesUrl(cleaned)) return cleaned;
+  }
+
+  // 2. Fallback for bare domain links pasted without protocol (e.g. crhero.link/abc or cricheroes.in/...)
+  const bareMatch = text.match(
+    /(?:^|\s)((?:[\w-]+\.)?(?:cricheroes\.(?:com|in)|crhero\.link|crich\.in|cricheroes\.(?:page|app)\.link|cricheroes\.onelink\.me)(?:\/[^\s<>"']*)?)/i
+  );
+  if (bareMatch) {
+    const cleaned = `https://${cleanCandidate(bareMatch[1])}`;
+    if (isValidCricHeroesUrl(cleaned)) return cleaned;
+  }
+
+  return null;
+}
+
+function findHtmlRedirectUrl(html, currentUrl) {
+  const candidates = [
+    html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"']*url=([^"'\s>]+)/i)?.[1],
+    html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i)?.[1],
+    html.match(/window\.location(?:\.href)?\s*=\s*["']([^"']+)["']/i)?.[1],
+  ].filter(Boolean);
+
+  for (const raw of candidates) {
+    try {
+      const resolved = new URL(raw, currentUrl).toString();
+      if (resolved !== currentUrl && isValidCricHeroesUrl(resolved)) {
+        return resolved;
+      }
+    } catch {
+      // Ignore invalid HTML redirect target
+    }
+  }
+  return null;
+}
+
+/**
+ * Fetches a CricHeroes page safely, following up to 6 redirects only within allowed CricHeroes hosts.
+ */
+export async function fetchCricHeroesPage(startUrl) {
+  let currentUrl = startUrl;
+  const headers = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+  };
+
+  for (let hop = 0; hop < 6; hop += 1) {
+    const resp = await fetch(currentUrl, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+      headers,
+    });
+
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get('location');
+      if (!loc) {
+        return { finalUrl: currentUrl, status: resp.status, html: '', blocked: false };
+      }
+      const nextUrl = new URL(loc, currentUrl).toString();
+      if (!isValidCricHeroesUrl(nextUrl)) {
+        return {
+          finalUrl: currentUrl,
+          status: 400,
+          html: '',
+          blocked: false,
+          unsafeRedirect: nextUrl,
+        };
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    const html = await resp.text();
+    const blocked =
+      resp.status === 403 ||
+      html.includes('cf-browser-verification') ||
+      html.includes('Just a moment');
+
+    if (resp.ok && !blocked && hop < 4) {
+      const currentHost = new URL(currentUrl).hostname.toLowerCase();
+      const isShortHost =
+        currentHost.includes('crhero.link') ||
+        currentHost.includes('crich.in') ||
+        currentHost.includes('page.link') ||
+        currentHost.includes('app.link') ||
+        currentHost.includes('onelink.me');
+      if (isShortHost) {
+        const nextHtmlUrl = findHtmlRedirectUrl(html, currentUrl);
+        if (nextHtmlUrl) {
+          currentUrl = nextHtmlUrl;
+          continue;
+        }
+      }
+    }
+
+    return { finalUrl: currentUrl, status: resp.status, html, blocked };
+  }
+
+  return { finalUrl: currentUrl, status: 508, html: '', blocked: false };
 }
 
 function unescapeNextFChunk(chunk) {

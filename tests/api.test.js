@@ -4,7 +4,12 @@ import WebSocket from 'ws';
 import { createApp } from '../server/index.js';
 import { computeEqualSplits, simplifyDebts } from '../server/money.js';
 import { convertPlaceholders } from '../server/db.js';
-import { parseCricHeroesHtml, parseScorecardText } from '../server/cricheroes.js';
+import {
+  extractCricHeroesUrl,
+  isValidCricHeroesUrl,
+  parseCricHeroesHtml,
+  parseScorecardText,
+} from '../server/cricheroes.js';
 
 let server;
 let baseUrl;
@@ -82,6 +87,20 @@ test('parseCricHeroesHtml and parseScorecardText extract match and player stats'
   assert.equal(textParsed.players[0].not_out, true);
   assert.equal(textParsed.players[1].wickets, 3);
   assert.equal(textParsed.players[1].wides, 1);
+
+  assert.equal(
+    extractCricHeroesUrl('Check out StrikeBusters vs Lions on CricHeroes! https://crhero.link/abc123.'),
+    'https://crhero.link/abc123'
+  );
+  assert.equal(
+    extractCricHeroesUrl('cricheroes.in/scorecard/9988/strikebusters-vs-lions'),
+    'https://cricheroes.in/scorecard/9988/strikebusters-vs-lions'
+  );
+  assert.equal(isValidCricHeroesUrl('https://m.cricheroes.com/match/123'), true);
+  assert.equal(isValidCricHeroesUrl('https://cricheroes.page.link/xyz'), true);
+  assert.equal(isValidCricHeroesUrl('https://crich.in/score123'), true);
+  assert.equal(extractCricHeroesUrl('https://cricheroes.com.evil.com/scorecard/123'), null);
+  assert.equal(extractCricHeroesUrl('http://127.0.0.1:3000/secret'), null);
 });
 
 test('convertPlaceholders transforms SQLite ? to Postgres $1..$n safely', () => {
