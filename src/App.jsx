@@ -125,6 +125,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [team, setTeam] = useState(null);
   const [members, setMembers] = useState([]);
+  const [pendingResets, setPendingResets] = useState([]);
   const [onlineUserIds, setOnlineUserIds] = useState([]);
   const [money, setMoney] = useState(null);
   const [stats, setStats] = useState(null);
@@ -148,6 +149,7 @@ export default function App() {
     setUser(meRes.user);
     setTeam(teamRes.team);
     setMembers(teamRes.members || []);
+    setPendingResets(teamRes.pending_resets || []);
     setOnlineUserIds(teamRes.online_user_ids || []);
     setMoney(moneyRes);
     setStats(statsRes);
@@ -239,7 +241,14 @@ export default function App() {
             break;
           case 'squad_updated':
           case 'team_updated':
-            fetchAllData(token).catch(() => {});
+            fetchAllData(token).catch((err) => {
+              if (String(err?.message || '').toLowerCase().includes('unauthorized')) {
+                setToken('');
+                setAuthToken('');
+                setUser(null);
+                setTeam(null);
+              }
+            });
             break;
           default:
             break;
@@ -533,6 +542,7 @@ export default function App() {
               user={user}
               team={team}
               members={members}
+              pendingResets={pendingResets}
               onlineUserIds={onlineUserIds}
               onRefreshAll={() => fetchAllData(token)}
               onLogout={handleLogout}

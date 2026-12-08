@@ -104,7 +104,7 @@ export function requireLead(req, res, next) {
 
 export function requireCaptain(req, res, next) {
   if (!req.user || req.user.role !== 'captain') {
-    return res.status(403).json({ error: 'Only the Team Captain can set or modify the field.' });
+    return res.status(403).json({ error: 'Only the Team Captain can perform this action.' });
   }
   next();
 }

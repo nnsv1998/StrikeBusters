@@ -224,4 +224,132 @@ router.patch('/profile', requireAuth, async (req, res) => {
   res.json({ user: updated });
 });
 
+router.post('/change-password', requireAuth, async (req, res) => {
+  const { current_password, new_password } = req.body || {};
+  if (!current_password || !new_password) {
+    return res.status(400).json({ error: 'Current password and new password are required.' });
+  }
+  if (String(new_password).length < 6) {
+    return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+  }
+
+  const db = getDb();
+  const user = await db.get('SELECT * FROM users WHERE id = ? AND is_active = 1', req.user.id);
+  if (!user || !verifyPassword(String(current_password), user.password_hash)) {
+    return res.status(401).json({ error: 'Current password is incorrect.' });
+  }
+
+  await db.run(
+    'UPDATE users SET password_hash = ? WHERE id = ?',
+    hashPassword(String(new_password)),
+    req.user.id
+  );
+  res.json({ ok: true });
+});
+
+router.post('/forgot-password', async (req, res) => {
+  const { email } = req.body || {};
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (!normalizedEmail) {
+    return res.status(400).json({ error: 'Please enter your email address.' });
+  }
+
+  const db = getDb();
+  const user = await db.get(
+    'SELECT id, team_id FROM users WHERE lower(email) = ? AND is_active = 1',
+    normalizedEmail
+  );
+
+  if (user) {
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    await db.transaction(async (tx) => {
+      await tx.run(
+        "DELETE FROM password_resets WHERE user_id = ? AND status = 'requested'",
+        user.id
+      );
+      await tx.run(
+        `INSERT INTO password_resets (id, user_id, team_id, code_hash, status, expires_at, created_at)
+         VALUES (?, ?, ?, '', 'requested', ?, ?)`,
+        `rst_${crypto.randomUUID().slice(0, 8)}`,
+        user.id,
+        user.team_id,
+        expiresAt,
+        now
+      );
+    });
+    broadcastToTeam(user.team_id, 'squad_updated', { reset_requested_user_id: user.id });
+  }
+
+  res.json({
+    ok: true,
+    message:
+      'If an active account exists for that email, your Captain or Admin will see your request in Squad and can share a 6-character reset code.',
+  });
+});
+
+router.post('/reset-password', async (req, res) => {
+  const { email, reset_code, new_password } = req.body || {};
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const cleanCode = String(reset_code || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+
+  if (!normalizedEmail || !cleanCode || !new_password) {
+    return res
+      .status(400)
+      .json({ error: 'Email, reset code, and new password are required.' });
+  }
+  if (String(new_password).length < 6) {
+    return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+  }
+
+  const db = getDb();
+  const user = await db.get(
+    'SELECT * FROM users WHERE lower(email) = ? AND is_active = 1',
+    normalizedEmail
+  );
+  if (!user) {
+    return res.status(400).json({ error: 'Invalid or expired reset code.' });
+  }
+
+  const now = new Date().toISOString();
+  const resets = await db.all(
+    `SELECT * FROM password_resets
+     WHERE user_id = ? AND status = 'issued' AND expires_at > ?
+     ORDER BY created_at DESC`,
+    user.id,
+    now
+  );
+
+  const matched = resets.find((r) => r.code_hash && verifyPassword(cleanCode, r.code_hash));
+  if (!matched) {
+    return res.status(400).json({ error: 'Invalid or expired reset code.' });
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.run(
+      'UPDATE users SET password_hash = ? WHERE id = ?',
+      hashPassword(String(new_password)),
+      user.id
+    );
+    await tx.run("UPDATE password_resets SET status = 'used' WHERE id = ?", matched.id);
+    await tx.run(
+      "DELETE FROM password_resets WHERE user_id = ? AND id != ? AND status != 'used'",
+      user.id,
+      matched.id
+    );
+  });
+
+  const team = await db.get('SELECT * FROM teams WHERE id = ?', user.team_id);
+  const token = signToken({ userId: user.id, teamId: user.team_id, role: user.role });
+
+  res.json({
+    token,
+    user: sanitizeUser(user),
+    team,
+  });
+});
+
 export default router;

@@ -92,3 +92,18 @@ export function broadcastToTeam(teamId, type, payload = {}) {
     }
   }
 }
+
+export function disconnectUserFromTeam(teamId, userId, reason = 'Account removed') {
+  const set = teamSockets.get(teamId);
+  if (!set) return;
+  for (const client of [...set]) {
+    if (client.user?.id === userId) {
+      set.delete(client);
+      try {
+        client.close(4001, reason);
+      } catch {
+        // Ignore socket close error
+      }
+    }
+  }
+}

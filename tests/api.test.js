@@ -422,4 +422,107 @@ test('end-to-end club creation, invite join, money split, stats, planning & WebS
   const chatEvent = receivedEvents.find((e) => e.type === 'chat_message');
   assert.ok(chatEvent, 'Player WebSocket should receive real-time chat_message');
   assert.equal(chatEvent.payload.message.body, 'Bowl yorkers at the death!');
+
+  // 10. Forgot password -> Captain reset code -> Reset & Login -> Change Password
+  const forgotReq = await api('/api/auth/forgot-password', {
+    method: 'POST',
+    body: { email: 'manish@challengers.in' },
+  });
+  assert.equal(forgotReq.status, 200);
+
+  const teamBeforeReset = await api('/api/team', { token: captainToken });
+  assert.equal(teamBeforeReset.status, 200);
+  assert.ok(
+    teamBeforeReset.data.pending_resets.some(
+      (r) => r.user_id === playerId && r.status === 'requested'
+    )
+  );
+
+  // Non-lead player cannot generate a reset code
+  const forbiddenResetGen = await api(`/api/team/members/${captainId}/reset-code`, {
+    method: 'POST',
+    token: playerToken,
+  });
+  assert.equal(forbiddenResetGen.status, 403);
+
+  const issueReset = await api(`/api/team/members/${playerId}/reset-code`, {
+    method: 'POST',
+    token: captainToken,
+  });
+  assert.equal(issueReset.status, 200);
+  assert.equal(issueReset.data.reset_code.length, 6);
+
+  const wrongCodeRes = await api('/api/auth/reset-password', {
+    method: 'POST',
+    body: {
+      email: 'manish@challengers.in',
+      reset_code: 'WRONG1',
+      new_password: 'newpassword99',
+    },
+  });
+  assert.equal(wrongCodeRes.status, 400);
+
+  const resetOkRes = await api('/api/auth/reset-password', {
+    method: 'POST',
+    body: {
+      email: 'manish@challengers.in',
+      reset_code: issueReset.data.reset_code,
+      new_password: 'newpassword99',
+    },
+  });
+  assert.equal(resetOkRes.status, 200);
+  assert.ok(resetOkRes.data.token);
+
+  // Code cannot be reused
+  const reuseCodeRes = await api('/api/auth/reset-password', {
+    method: 'POST',
+    body: {
+      email: 'manish@challengers.in',
+      reset_code: issueReset.data.reset_code,
+      new_password: 'anotherpassword',
+    },
+  });
+  assert.equal(reuseCodeRes.status, 400);
+
+  const changePwRes = await api('/api/auth/change-password', {
+    method: 'POST',
+    token: resetOkRes.data.token,
+    body: { current_password: 'newpassword99', new_password: 'finalpassword1' },
+  });
+  assert.equal(changePwRes.status, 200);
+
+  // 11. Remove player by captain
+  const forbiddenRemove = await api(`/api/team/members/${captainId}`, {
+    method: 'DELETE',
+    token: playerToken,
+  });
+  assert.equal(forbiddenRemove.status, 403);
+
+  const selfRemove = await api(`/api/team/members/${captainId}`, {
+    method: 'DELETE',
+    token: captainToken,
+  });
+  assert.equal(selfRemove.status, 400);
+
+  const captainRemove = await api(`/api/team/members/${playerId}`, {
+    method: 'DELETE',
+    token: captainToken,
+  });
+  assert.equal(captainRemove.status, 200);
+
+  const teamAfterRemove = await api('/api/team', { token: captainToken });
+  assert.equal(
+    teamAfterRemove.data.members.some((m) => m.id === playerId),
+    false
+  );
+
+  // Removed player token & login are rejected immediately
+  const removedMe = await api('/api/auth/me', { token: resetOkRes.data.token });
+  assert.equal(removedMe.status, 401);
+
+  const removedLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'manish@challengers.in', password: 'finalpassword1' },
+  });
+  assert.equal(removedLogin.status, 401);
 });

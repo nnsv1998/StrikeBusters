@@ -8,7 +8,11 @@ import {
 } from '../lib/api.js';
 
 export default function AuthScreen({ onAuthenticated }) {
-  const [mode, setMode] = useState('login'); // 'login' | 'join' | 'create'
+  const [mode, setMode] = useState('login'); // 'login' | 'join' | 'create' | 'forgot'
+  const [forgotStep, setForgotStep] = useState('request'); // 'request' | 'reset'
+  const [forgotMsg, setForgotMsg] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [showServerConfig, setShowServerConfig] = useState(false);
@@ -29,9 +33,30 @@ export default function AuthScreen({ onAuthenticated }) {
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+    setForgotMsg('');
     setLoading(true);
     try {
       let data;
+      if (mode === 'forgot') {
+        if (forgotStep === 'request') {
+          const res = await apiRequest('/api/auth/forgot-password', {
+            method: 'POST',
+            body: { email },
+            token: '',
+          });
+          setForgotMsg(res.message);
+          setForgotStep('reset');
+          return;
+        }
+        data = await apiRequest('/api/auth/reset-password', {
+          method: 'POST',
+          body: { email, reset_code: resetCode, new_password: newPassword },
+          token: '',
+        });
+        onAuthenticated(data);
+        return;
+      }
+
       if (mode === 'login') {
         data = await apiRequest('/api/auth/login', {
           method: 'POST',
@@ -120,6 +145,7 @@ export default function AuthScreen({ onAuthenticated }) {
                 onClick={() => {
                   setMode(tab.id);
                   setError('');
+                  setForgotMsg('');
                 }}
                 className={`py-2 px-2 rounded-lg text-xs sm:text-sm font-medium transition ${
                   mode === tab.id
@@ -138,6 +164,126 @@ export default function AuthScreen({ onAuthenticated }) {
             </div>
           )}
 
+          {forgotMsg && (
+            <div className="mb-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-2.5 text-xs text-emerald-300">
+              {forgotMsg}
+            </div>
+          )}
+
+          {mode === 'forgot' ? (
+            <form onSubmit={handleSubmit} className="space-y-3.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white">Reset Club Password</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setError('');
+                    setForgotMsg('');
+                  }}
+                  className="text-xs text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                >
+                  &larr; Back to Sign In
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotStep('request');
+                    setError('');
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-xs font-medium cursor-pointer ${
+                    forgotStep === 'request'
+                      ? 'bg-slate-800 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  1. Request Code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotStep('reset');
+                    setError('');
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-xs font-medium cursor-pointer ${
+                    forgotStep === 'reset'
+                      ? 'bg-slate-800 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  2. Enter Code
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Account Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="player@strikebusters.in"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              {forgotStep === 'request' ? (
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Your Captain or Admin can generate a 1-time 6-character reset code for you in{' '}
+                  <strong className="text-slate-200">Squad &amp; Profile</strong>. Submit your email
+                  to notify them.
+                </p>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      6-Character Reset Code (from Captain)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.target.value.toUpperCase())}
+                      placeholder="e.g. 9K4P2M"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-500 uppercase tracking-widest font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      New Password
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Min 6 characters"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full mt-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-semibold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                {loading
+                  ? 'Please wait...'
+                  : forgotStep === 'request'
+                  ? 'Notify Captain for Reset Code'
+                  : 'Reset Password & Sign In'}
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </form>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-3.5">
             {mode === 'join' && (
               <div>
@@ -217,7 +363,23 @@ export default function AuthScreen({ onAuthenticated }) {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">Password</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-slate-300">Password</label>
+                {mode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('forgot');
+                      setForgotStep('request');
+                      setError('');
+                      setForgotMsg('');
+                    }}
+                    className="text-xs text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
               <input
                 type="password"
                 required
@@ -291,6 +453,7 @@ export default function AuthScreen({ onAuthenticated }) {
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+          )}
 
           <div className="mt-5 pt-4 border-t border-slate-800">
             <div className="flex items-center gap-1.5 text-xs text-slate-400 mb-2.5">
