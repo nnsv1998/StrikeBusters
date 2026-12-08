@@ -23,7 +23,7 @@ export default function LegendsBackdrop({ variant = 'app' }) {
   }, []);
 
   const current = INDIAN_LEGEND_BACKDROPS[activeIdx];
-  const imgOpacityClass = variant === 'login' ? 'opacity-[0.18]' : 'opacity-[0.09]';
+  const imgOpacityClass = variant === 'login' ? 'opacity-50 md:opacity-60' : 'opacity-30 md:opacity-35';
 
   return (
     <div
@@ -37,21 +37,20 @@ export default function LegendsBackdrop({ variant = 'app' }) {
             key={legend.id}
             src={legend.src}
             alt=""
-            className={`absolute inset-0 w-full h-full object-cover object-top filter saturate-75 contrast-105 brightness-90 transition-all duration-[1800ms] ease-in-out ${
+            className={`absolute inset-y-0 right-0 w-full md:w-[58vw] md:max-w-[780px] h-full object-cover object-[center_15%] md:object-contain md:object-right transition-all duration-[1500ms] ease-in-out [mask-image:linear-gradient(to_bottom,rgba(0,0,0,0.95)_55%,transparent_100%)] md:[mask-image:linear-gradient(to_right,transparent_0%,rgba(0,0,0,0.95)_32%,rgba(0,0,0,0.95)_90%,transparent_100%)] ${
               isCurrent ? `${imgOpacityClass} scale-100` : 'opacity-0 scale-105'
             }`}
           />
         );
       })}
 
-      {/* Eye-friendly dark slate & subtle stadium floodlight scrims for crisp readability */}
-      <div className="absolute inset-0 bg-gradient-to-b from-slate-950/75 via-slate-950/70 to-slate-950/95" />
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.12),_transparent_60%)]" />
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_transparent_30%,_rgba(2,6,23,0.75)_100%)]" />
+      {/* Eye-friendly balanced scrim: keeps faces clearly visible while text stays razor-sharp */}
+      <div className="absolute inset-0 bg-gradient-to-b from-slate-950/35 via-slate-950/25 to-slate-950/75" />
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_left,_rgba(16,185,129,0.12),_transparent_55%)]" />
 
-      {/* Subtle watermark spotlight on larger screens */}
-      <div className="hidden sm:flex items-center gap-2 fixed bottom-3 right-4 text-[11px] text-slate-500/75 font-medium tracking-wide">
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500/60" />
+      {/* Subtle watermark spotlight */}
+      <div className="flex items-center gap-2 fixed bottom-3 right-4 text-[11px] text-slate-300/85 bg-slate-950/60 backdrop-blur-sm border border-slate-800/70 px-2.5 py-1 rounded-full font-medium tracking-wide">
+        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
         <span>
           {current.name} &middot; #{current.jersey} &middot; {current.title}
         </span>

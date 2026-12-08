@@ -133,7 +133,7 @@ export default function AuthScreen({ onAuthenticated }) {
 
         <CricketLegendsStrip />
 
-        <div className="bg-slate-900/90 backdrop-blur border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-2xl">
+        <div className="bg-slate-900/75 backdrop-blur-md border border-slate-800 rounded-2xl p-5 sm:p-6 shadow-2xl">
           <div className="grid grid-cols-3 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 mb-5">
             {[
               { id: 'login', label: 'Sign In' },
