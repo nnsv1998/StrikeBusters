@@ -18,6 +18,7 @@ import { apiRequest, getToken, setToken, isNativeApp } from './lib/api.js';
 import { createTeamSocket } from './lib/ws.js';
 import { initials } from './lib/format.js';
 import AuthScreen from './components/AuthScreen.jsx';
+import LegendsBackdrop from './components/LegendsBackdrop.jsx';
 import Dashboard from './components/Dashboard.jsx';
 import MoneyHub from './components/MoneyHub.jsx';
 import StatsHub from './components/StatsHub.jsx';
@@ -310,9 +311,10 @@ export default function App() {
 
   if (!token || !user) {
     return (
-      <>
+      <div className="min-h-[100dvh] bg-slate-950 relative">
+        <LegendsBackdrop variant="login" />
         {apkUpdate && (
-          <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-200">
+          <div className="relative z-20 bg-amber-500/15 border-b border-amber-500/30 px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-200">
             <span className="font-medium">
               App update v{apkUpdate.latest_version_name} available (fixes keyboard &amp; adds updater)
             </span>
@@ -336,16 +338,17 @@ export default function App() {
           </div>
         )}
         <AuthScreen onAuthenticated={handleAuthenticated} />
-      </>
+      </div>
     );
   }
 
   const isMoreActive = MOBILE_MORE.some((item) => item.id === activeTab);
 
   return (
-    <div className="min-h-[100dvh] bg-slate-950 text-slate-100 flex flex-col md:flex-row">
+    <div className="min-h-[100dvh] bg-slate-950 text-slate-100 flex flex-col md:flex-row relative">
+      <LegendsBackdrop variant="app" />
       {/* Desktop Grouped Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-slate-900/95 border-r border-slate-800 p-4 justify-between">
+      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 z-20 bg-slate-900/90 backdrop-blur-md border-r border-slate-800 p-4 justify-between">
         <div className="space-y-5 overflow-y-auto pr-1">
           <div className="flex items-center gap-3 px-2">
             <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
@@ -454,7 +457,7 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className={`flex-1 md:pl-64 md:pb-8 ${isTyping ? 'pb-4' : 'pb-24'}`}>
+      <main className={`flex-1 relative z-10 md:pl-64 md:pb-8 ${isTyping ? 'pb-4' : 'pb-24'}`}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
           {apkUpdate && (
             <div className="mb-4 rounded-2xl bg-amber-500/15 border border-amber-500/35 p-3.5 flex flex-wrap items-center justify-between gap-3">
