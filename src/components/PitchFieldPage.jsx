@@ -356,25 +356,38 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
     if (!isCaptain || !draft) return;
     const tpl = PRESET_TEMPLATES[templateKey];
     if (!tpl) return;
-    const existingPlayers = new Map(draft.positions.map((p) => [p.id, p.player_id || null]));
+    const existingPlayers = new Map(
+      draft.positions.map((p) => [
+        p.id,
+        { player_id: p.player_id || null, player_name: p.player_name || '' },
+      ])
+    );
     setDraft((prev) => ({
       ...prev,
       phase: tpl.phase,
       positions: tpl.positions.map((p) => ({
         ...p,
-        player_id: existingPlayers.get(p.id) || null,
+        player_id: existingPlayers.get(p.id)?.player_id || null,
+        player_name: existingPlayers.get(p.id)?.player_name || '',
       })),
     }));
   }
 
-  function updateSelectedFielder(updates) {
+  function updateFielderById(posId, updates) {
     if (!isCaptain || !draft) return;
     setDraft((prev) => ({
       ...prev,
-      positions: prev.positions.map((p) =>
-        p.id === selectedPosId ? { ...p, ...updates } : p
-      ),
+      positions: prev.positions.map((p) => (p.id === posId ? { ...p, ...updates } : p)),
     }));
+  }
+
+  function updateSelectedFielder(updates) {
+    updateFielderById(selectedPosId, updates);
+  }
+
+  function getFielderDisplayName(pos) {
+    const squadMember = pos.player_id ? memberMap.get(pos.player_id) : null;
+    return squadMember ? squadMember.name : pos.player_name || '';
   }
 
   async function handleSaveSetup() {
@@ -692,7 +705,8 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
               {/* Fielder Markers */}
               {draft.positions.map((pos) => {
                 const isSelected = selectedPosId === pos.id;
-                const assignedPlayer = pos.player_id ? memberMap.get(pos.player_id) : null;
+                const fullName = getFielderDisplayName(pos);
+                const firstName = fullName ? fullName.split(' ')[0] : '';
                 const fill =
                   pos.role === 'wk'
                     ? '#f59e0b'
@@ -701,8 +715,8 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
                     : isSelected
                     ? '#34d399'
                     : '#10b981';
-                const shortText = assignedPlayer
-                  ? initials(assignedPlayer.name)
+                const shortText = fullName
+                  ? initials(fullName)
                   : pos.role === 'wk'
                   ? 'WK'
                   : pos.role === 'bowler'
@@ -748,14 +762,26 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
                     </text>
                     <text
                       x={pos.x}
-                      y={pos.y + 5.2}
+                      y={pos.y + 5.1}
                       textAnchor="middle"
                       fontSize="2.1"
-                      fontWeight="600"
+                      fontWeight="700"
                       fill="#f8fafc"
                     >
-                      {assignedPlayer ? assignedPlayer.name.split(' ')[0] : pos.label}
+                      {firstName || pos.label}
                     </text>
+                    {firstName && (
+                      <text
+                        x={pos.x}
+                        y={pos.y + 7.2}
+                        textAnchor="middle"
+                        fontSize="1.65"
+                        fontWeight="500"
+                        fill="#a7f3d0"
+                      >
+                        {pos.label}
+                      </text>
+                    )}
                   </g>
                 );
               })}
@@ -775,6 +801,54 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-sky-400" /> Batter ({draft.batter_hand})
             </span>
+          </div>
+
+          {/* All 11 Fielder Names Quick List */}
+          <div className="pt-3 border-t border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-300">Fielder Names &amp; Positions (11)</span>
+              <span className="text-[11px] text-slate-400">
+                {isCaptain ? 'Pick squad member or type any name' : 'Assigned by Captain'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {draft.positions.map((pos) => {
+                const displayName = getFielderDisplayName(pos);
+                return (
+                  <div
+                    key={pos.id}
+                    onClick={() => setSelectedPosId(pos.id)}
+                    className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs ${
+                      selectedPosId === pos.id
+                        ? 'bg-emerald-500/10 border-emerald-500/40'
+                        : 'bg-slate-950/70 border-slate-800'
+                    }`}
+                  >
+                    <span className="text-[11px] font-semibold text-emerald-300 w-24 truncate shrink-0">
+                      {pos.label}
+                    </span>
+                    {isCaptain ? (
+                      <input
+                        type="text"
+                        value={displayName}
+                        onChange={(e) =>
+                          updateFielderById(pos.id, {
+                            player_id: null,
+                            player_name: e.target.value,
+                          })
+                        }
+                        placeholder="Fielder name..."
+                        className="flex-1 min-w-0 bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
+                      />
+                    ) : (
+                      <span className="text-slate-200 truncate">
+                        {displayName || <span className="text-slate-500">Unassigned</span>}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -918,18 +992,41 @@ export default function PitchFieldPage({ user, members, fieldData, onRefresh }) 
                   <select
                     disabled={!isCaptain}
                     value={selectedPos.player_id || ''}
-                    onChange={(e) =>
-                      updateSelectedFielder({ player_id: e.target.value || null })
-                    }
+                    onChange={(e) => {
+                      const pid = e.target.value || null;
+                      const member = pid ? memberMap.get(pid) : null;
+                      updateSelectedFielder({
+                        player_id: pid,
+                        player_name: member ? member.name : '',
+                      });
+                    }}
                     className="w-full bg-slate-950 border border-slate-800 disabled:opacity-70 rounded-xl px-2.5 py-2 text-white"
                   >
-                    <option value="">-- Unassigned --</option>
+                    <option value="">-- Pick Squad Member --</option>
                     {members.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.name} ({m.player_role})
                       </option>
                     ))}
                   </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-slate-400 mb-1">
+                    Or Type Fielder Name (Any Player / Friend)
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!isCaptain}
+                    value={getFielderDisplayName(selectedPos)}
+                    onChange={(e) =>
+                      updateSelectedFielder({
+                        player_id: null,
+                        player_name: e.target.value,
+                      })
+                    }
+                    placeholder="e.g. Rahul, Karthik..."
+                    className="w-full bg-slate-950 border border-slate-800 disabled:opacity-70 rounded-xl px-3 py-2 text-white"
+                  />
                 </div>
               </div>
             </div>

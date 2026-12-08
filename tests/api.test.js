@@ -296,7 +296,7 @@ test('end-to-end club creation, invite join, money split, stats, planning & WebS
       pitch_target_y: 42,
       pitch_notes: 'Hit top of off',
       positions: [
-        { id: 'wk', role: 'wk', label: 'Keeper', x: 50, y: 27, fixed: true },
+        { id: 'wk', role: 'wk', label: 'Keeper', x: 50, y: 27, fixed: true, player_name: 'Rahul' },
         { id: 'bwl', role: 'bowler', label: 'Bowler', x: 50, y: 69, fixed: true },
         { id: 'f1', role: 'fielder', label: '1st Slip', x: 43, y: 28, player_id: playerId },
       ],
@@ -308,6 +308,7 @@ test('end-to-end club creation, invite join, money split, stats, planning & WebS
   const getField = await api('/api/field', { token: playerToken });
   assert.equal(getField.status, 200);
   assert.equal(getField.data.setups[0].name, 'Captain Powerplay Trap');
+  assert.equal(getField.data.setups[0].positions[0].player_name, 'Rahul');
 
   // 9. Post a discussion message and verify WebSocket delivery
   const chatRes = await api('/api/planning/messages', {

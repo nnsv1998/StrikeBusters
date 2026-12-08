@@ -16,6 +16,7 @@ function sanitizePositions(positions, validUserIds) {
     x: Math.min(96, Math.max(4, Number(pos.x) || 50)),
     y: Math.min(96, Math.max(4, Number(pos.y) || 50)),
     player_id: pos.player_id && validUserIds.has(pos.player_id) ? pos.player_id : null,
+    player_name: String(pos.player_name || '').trim().slice(0, 32),
     fixed: Boolean(pos.fixed),
   }));
 }
