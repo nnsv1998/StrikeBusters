@@ -275,7 +275,30 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
     const matchedMap = new Map();
     for (const ep of chPreview.extracted_players || []) {
       if (ep.matched_user_id) {
-        matchedMap.set(ep.matched_user_id, ep);
+        const prev = matchedMap.get(ep.matched_user_id);
+        if (!prev) {
+          matchedMap.set(ep.matched_user_id, { ...ep });
+        } else {
+          matchedMap.set(ep.matched_user_id, {
+            ...prev,
+            runs: (Number(prev.runs) || 0) + (Number(ep.runs) || 0),
+            balls_faced: (Number(prev.balls_faced) || 0) + (Number(ep.balls_faced) || 0),
+            fours: (Number(prev.fours) || 0) + (Number(ep.fours) || 0),
+            sixes: (Number(prev.sixes) || 0) + (Number(ep.sixes) || 0),
+            not_out: Boolean(prev.not_out || ep.not_out),
+            overs_bowled:
+              ep.overs_bowled && ep.overs_bowled !== '0.0'
+                ? ep.overs_bowled
+                : prev.overs_bowled,
+            runs_conceded: (Number(prev.runs_conceded) || 0) + (Number(ep.runs_conceded) || 0),
+            wickets: (Number(prev.wickets) || 0) + (Number(ep.wickets) || 0),
+            wides: (Number(prev.wides) || 0) + (Number(ep.wides) || 0),
+            no_balls: (Number(prev.no_balls) || 0) + (Number(ep.no_balls) || 0),
+            catches: (Number(prev.catches) || 0) + (Number(ep.catches) || 0),
+            run_outs: (Number(prev.run_outs) || 0) + (Number(ep.run_outs) || 0),
+            stumpings: (Number(prev.stumpings) || 0) + (Number(ep.stumpings) || 0),
+          });
+        }
       }
     }
 
@@ -1275,7 +1298,9 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
                   rows={4}
                   value={chText}
                   onChange={(e) => setChText(e.target.value)}
-                  placeholder={'Example:\nRohit Nair* 71 (46) 8 3\nArjun Mehta 38 (27) 4 1\nVikram Rao 4.0 0 30 3'}
+                  placeholder={
+                    'Paste copied batting & bowling scorecard from CricHeroes app/web, e.g.:\nGopi guduru  c Ravi b Kiran  45  28  5  2  160.71\nRohit Nair* 71 (46) 8 3\nVikram Rao 4.0 0 30 3'
+                  }
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
                 />
               </div>

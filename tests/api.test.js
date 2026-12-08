@@ -7,6 +7,7 @@ import { convertPlaceholders } from '../server/db.js';
 import {
   extractCricHeroesUrl,
   isValidCricHeroesUrl,
+  matchPlayersToSquad,
   parseCricHeroesHtml,
   parseScorecardText,
 } from '../server/cricheroes.js';
@@ -113,6 +114,40 @@ test('parseCricHeroesHtml and parseScorecardText extract match and player stats'
   );
   assert.equal(nestedSlugParsed.meta.teamA, 'Vikings Of Guntur');
   assert.equal(nestedSlugParsed.meta.teamB, 'Strike Busters');
+
+  // Test copied CricHeroes web/app formats (dismissal text + multi-line) & unique name matching
+  const copiedText = `
+    Batting
+    Gopi guduru   c Ravi b Kiran   45   28   5   2   160.71
+    Manish
+    not out
+    32
+    19
+    4
+    1
+    Bowling
+    Gopi guduru   4.0   0   24   2   6.00
+  `;
+  const copiedParsed = parseScorecardText(copiedText);
+  assert.equal(copiedParsed.players.length, 2);
+  const gopiParsed = copiedParsed.players.find((p) => p.player_name === 'Gopi guduru');
+  assert.equal(gopiParsed.runs, 45);
+  assert.equal(gopiParsed.wickets, 2);
+
+  // Squad has "Gopi Krishna" -> matches "Gopi guduru" uniquely when no other Gopi exists
+  const uniqueSquadMatch = matchPlayersToSquad(copiedParsed.players, [
+    { id: 'u1', name: 'Gopi Krishna' },
+    { id: 'u2', name: 'Manish Kumar' },
+  ]);
+  assert.equal(uniqueSquadMatch[0].matched_user_id, 'u1');
+  assert.equal(uniqueSquadMatch[1].matched_user_id, 'u2');
+
+  // When two Gopis exist in squad, do not ambiguously auto-assign "Gopi guduru"
+  const ambiguousSquadMatch = matchPlayersToSquad([{ player_name: 'Gopi guduru', runs: 45 }], [
+    { id: 'u1', name: 'Gopi Krishna' },
+    { id: 'u3', name: 'Gopi Rao' },
+  ]);
+  assert.equal(ambiguousSquadMatch[0].matched_user_id, null);
 });
 
 test('convertPlaceholders transforms SQLite ? to Postgres $1..$n safely', () => {

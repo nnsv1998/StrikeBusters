@@ -420,13 +420,38 @@ export function parseCricHeroesHtml(html, sourceUrl = '') {
   };
 }
 
+function cleanExtractedPlayerName(raw) {
+  let s = String(raw || '')
+    .replace(/\t+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const hasStar = s.includes('*') || /\bnot\s*out\b/i.test(s);
+  // Strip role markers like (c), (wk), (vc)
+  s = s.replace(/\((?:c|wk|vc|captain|sub)\)/gi, ' ');
+  // Cut dismissal description if present (e.g. "c Kiran b Ravi", "b Ravi", "lbw b Ravi", "not out", "run out")
+  const dismissalIdx = s.search(
+    /\s+(?:not\s*out|c\s*&\s*b\s+|c\s+|b\s+|lbw\b|st\s+|run\s*out\b|hit\s*wicket\b|retired\b)/i
+  );
+  if (dismissalIdx > 0) {
+    s = s.slice(0, dismissalIdx);
+  }
+  s = s.replace(/[*†]+/g, '').replace(/\s+/g, ' ').trim();
+  return { name: s, notOut: hasStar };
+}
+
+function isNoiseScorecardLine(line) {
+  return /^(?:batters?|batting|bowlers?|bowling|extras|total|did\s*not\s*bat|yet\s*to\s*bat|fall\s*of\s*wickets|powerplay|innings|scorecard|r\s+b\s+4s|o\s+m\s+r\s+w)/i.test(
+    line.trim()
+  );
+}
+
 /**
- * Parses pasted scorecard text from CricHeroes app/web (batting & bowling lines).
+ * Parses pasted scorecard text from CricHeroes app/web (batting & bowling lines, tabular or multi-line).
  */
 export function parseScorecardText(rawText) {
   const lines = String(rawText || '')
     .split(/\r?\n/)
-    .map((l) => l.trim())
+    .map((l) => l.replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim())
     .filter(Boolean);
 
   const playerMap = new Map();
@@ -440,7 +465,54 @@ export function parseScorecardText(rawText) {
     margin: '',
   };
 
+  let section = null; // 'batting' | 'bowling' | null
+  let pendingPlayer = null; // { name, notOut }
+  let pendingNums = [];
+
+  const flushPendingNums = () => {
+    if (!pendingPlayer || pendingNums.length < 4) {
+      pendingNums = [];
+      return;
+    }
+    const [n0, n1, n2, n3, , n5 = 0, n6 = 0] = pendingNums;
+    const looksLikeOvers = String(n0).includes('.') && Number(n1) <= 10 && Number(n3) <= 10;
+    if (section === 'bowling' || (section !== 'batting' && looksLikeOvers)) {
+      mergePlayerStat(playerMap, pendingPlayer.name, {
+        overs_bowled: normalizeOvers(n0),
+        maidens: Number(n1) || 0,
+        runs_conceded: Number(n2) || 0,
+        wickets: Number(n3) || 0,
+        wides: Number(n5) || 0,
+        no_balls: Number(n6) || 0,
+      });
+    } else {
+      mergePlayerStat(playerMap, pendingPlayer.name, {
+        runs: Number(n0) || 0,
+        balls_faced: Number(n1) || 0,
+        fours: Number(n2) || 0,
+        sixes: Number(n3) || 0,
+        not_out: pendingPlayer.notOut,
+      });
+    }
+    pendingPlayer = null;
+    pendingNums = [];
+  };
+
   for (const line of lines) {
+    // Section switches
+    if (/^(?:batters?|batting)\b/i.test(line) || /\bR\s+B\s+4s\s+6s\b/i.test(line)) {
+      flushPendingNums();
+      pendingPlayer = null;
+      section = 'batting';
+      continue;
+    }
+    if (/^(?:bowlers?|bowling)\b/i.test(line) || /\bO\s+M\s+R\s+W\b/i.test(line)) {
+      flushPendingNums();
+      pendingPlayer = null;
+      section = 'bowling';
+      continue;
+    }
+
     // Match summary hints
     const vsLine = line.match(/^(.+?)\s+vs\s+(.+)$/i);
     if (vsLine && !meta.opponent) {
@@ -451,55 +523,108 @@ export function parseScorecardText(rawText) {
       meta.margin = wonLine[1].trim();
     }
 
-    // Batting line patterns:
-    // e.g. "Rohit Sharma  71  46  8  3  154.35" or "Rohit Sharma* 71 (46) 8 3"
+    if (isNoiseScorecardLine(line)) {
+      flushPendingNums();
+      pendingPlayer = null;
+      continue;
+    }
+
+    // Single-number line (when mobile browser splits table columns across lines)
+    if (pendingPlayer && /^\d+(?:\.\d+)?$/.test(line)) {
+      pendingNums.push(line);
+      if (pendingNums.length >= 5) {
+        flushPendingNums();
+      }
+      continue;
+    }
+
+    // Numbers-only row for pendingPlayer (e.g. "45 28 5 2 160.71" or "4.0 0 22 3 5.50")
+    if (
+      pendingPlayer &&
+      /^\d+(?:\.\d+)?(?:\s+\d+(?:\.\d+)?){3,6}$/.test(line)
+    ) {
+      pendingNums = line.split(/\s+/);
+      flushPendingNums();
+      continue;
+    }
+
+    // Batting line with parens: e.g. "Rohit Sharma* 71 (46) 8 3" or "Gopi guduru b Ravi 45 (28) 5 2"
     const batParen = line.match(
-      /^([A-Za-z][A-Za-z\s.'-]{1,32}?)(\*?)\s+(\d+)\s*\((\d+)\)(?:\s+(\d+)\s+(\d+))?/
+      /^(.+?)\s+(\d{1,3})\s*\((\d{1,3})\)(?:\s+(\d{1,2})\s+(\d{1,2}))?(?:\s+\d+(?:\.\d+)?)?$/
     );
-    if (batParen) {
-      const [, name, star, runs, balls, fours = '0', sixes = '0'] = batParen;
-      mergePlayerStat(playerMap, name, {
-        runs: Number(runs),
-        balls_faced: Number(balls),
-        fours: Number(fours),
-        sixes: Number(sixes),
-        not_out: star === '*' || /\bnot\s*out\b/i.test(line),
-      });
+    if (batParen && /[A-Za-z]{2,}/.test(batParen[1])) {
+      flushPendingNums();
+      pendingPlayer = null;
+      const [, prefix, runs, balls, fours = '0', sixes = '0'] = batParen;
+      const cleaned = cleanExtractedPlayerName(prefix);
+      if (cleaned.name.length >= 2) {
+        mergePlayerStat(playerMap, cleaned.name, {
+          runs: Number(runs),
+          balls_faced: Number(balls),
+          fours: Number(fours),
+          sixes: Number(sixes),
+          not_out: cleaned.notOut,
+        });
+      }
       continue;
     }
 
-    // Tabular batting: "Arjun Mehta   64   41   7   2   156.10"
-    const batCols = line.match(
-      /^([A-Za-z][A-Za-z\s.'-]{1,30}?)(\*?)\s+(\d{1,3})\s+(\d{1,3})\s+(\d{1,2})\s+(\d{1,2})(?:\s+\d+(?:\.\d+)?)?$/
+    // Single-line row ending with 4..7 stat numbers (supports dismissal text in middle!)
+    const rowTail = line.match(
+      /^(.+?)\s+(\d+(?:\.[0-5])?)\s+(\d{1,3})\s+(\d{1,3})\s+(\d{1,2})(?:\s+(\d+(?:\.\d+)?))?(?:\s+(\d{1,2}))?(?:\s+(\d{1,2}))?$/
     );
-    if (batCols) {
-      const [, name, star, runs, balls, fours, sixes] = batCols;
-      mergePlayerStat(playerMap, name, {
-        runs: Number(runs),
-        balls_faced: Number(balls),
-        fours: Number(fours),
-        sixes: Number(sixes),
-        not_out: star === '*',
-      });
+    if (rowTail && /[A-Za-z]{2,}/.test(rowTail[1])) {
+      flushPendingNums();
+      pendingPlayer = null;
+      const [, prefix, n0, n1, n2, n3, , n5 = '0', n6 = '0'] = rowTail;
+      const cleaned = cleanExtractedPlayerName(prefix);
+      if (cleaned.name.length >= 2) {
+        const looksLikeOvers = n0.includes('.') && Number(n1) <= 10 && Number(n3) <= 10;
+        if (section === 'bowling' || (section !== 'batting' && looksLikeOvers)) {
+          mergePlayerStat(playerMap, cleaned.name, {
+            overs_bowled: normalizeOvers(n0),
+            maidens: Number(n1),
+            runs_conceded: Number(n2),
+            wickets: Number(n3),
+            wides: Number(n5),
+            no_balls: Number(n6),
+          });
+        } else {
+          mergePlayerStat(playerMap, cleaned.name, {
+            runs: Number(n0),
+            balls_faced: Number(n1),
+            fours: Number(n2),
+            sixes: Number(n3),
+            not_out: cleaned.notOut,
+          });
+        }
+      }
       continue;
     }
 
-    // Bowling line: "Vikram Rao  4.0  0  29  3  7.25  2  1" (O M R W [Econ] [WD] [NB])
-    const bowlCols = line.match(
-      /^([A-Za-z][A-Za-z\s.'-]{1,30}?)\s+(\d+(?:\.[0-5])?)\s+(\d{1,2})\s+(\d{1,3})\s+(\d{1,2})(?:\s+\d+(?:\.\d+)?)?(?:\s+(\d{1,2}))?(?:\s+(\d{1,2}))?$/
-    );
-    if (bowlCols) {
-      const [, name, overs, maidens, runsConceded, wickets, wides = '0', noBalls = '0'] = bowlCols;
-      mergePlayerStat(playerMap, name, {
-        overs_bowled: normalizeOvers(overs),
-        maidens: Number(maidens),
-        runs_conceded: Number(runsConceded),
-        wickets: Number(wickets),
-        wides: Number(wides),
-        no_balls: Number(noBalls),
-      });
+    // Multi-line block: dismissal line following a pending player name
+    if (
+      pendingPlayer &&
+      /^(?:not\s*out|c\s*&\s*b\b|c\s+|b\s+|lbw\b|st\s+|run\s*out\b|retired\b|hit\s*wicket\b)/i.test(
+        line
+      )
+    ) {
+      if (/\bnot\s*out\b/i.test(line)) pendingPlayer.notOut = true;
+      continue;
+    }
+
+    // Otherwise, if line looks like a standalone player name, buffer it for the following stats lines
+    if (/^[A-Za-z][A-Za-z\s.'()*†-]{1,36}$/.test(line) && !/\bvs\b/i.test(line)) {
+      flushPendingNums();
+      const cleaned = cleanExtractedPlayerName(line);
+      if (cleaned.name.length >= 2) {
+        pendingPlayer = cleaned;
+        pendingNums = [];
+      }
     }
   }
+
+  flushPendingNums();
 
   return {
     meta,
@@ -507,17 +632,65 @@ export function parseScorecardText(rawText) {
   };
 }
 
+function tokenizeName(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/**
+ * Matches extracted scorecard player names to squad members:
+ * 1. Exact full-name match
+ * 2. Unique first-name match (e.g. "Gopi guduru" -> "Gopi Krishna" if no other Gopi in squad)
+ * 3. Unique shared name token (>= 3 chars) across any position (e.g. "K Gopi" -> "Gopi Krishna")
+ * 4. Unique prefix match (>= 4 chars) on a token
+ */
 export function matchPlayersToSquad(extractedPlayers, squadMembers) {
   return extractedPlayers.map((p) => {
     const clean = p.player_name.toLowerCase().trim();
-    const first = clean.split(/\s+/)[0];
+    const pTokens = tokenizeName(p.player_name);
+    const pFirst = pTokens[0] || '';
 
+    // 1. Exact full name match
     let matched = squadMembers.find((m) => m.name.toLowerCase().trim() === clean);
-    if (!matched && first.length >= 3) {
-      const firstMatches = squadMembers.filter(
-        (m) => m.name.toLowerCase().trim().split(/\s+/)[0] === first
-      );
-      if (firstMatches.length === 1) matched = firstMatches[0];
+
+    // 2. Unique first-token match (e.g. "Gopi guduru" -> "Gopi Krishna")
+    if (!matched && pFirst.length >= 3) {
+      const firstMatches = squadMembers.filter((m) => {
+        const mTokens = tokenizeName(m.name);
+        return mTokens.includes(pFirst);
+      });
+      if (firstMatches.length === 1) {
+        matched = firstMatches[0];
+      }
+    }
+
+    // 3. Unique shared token match (>= 3 chars) at any position (handles reversed/short names)
+    if (!matched) {
+      const sigTokens = pTokens.filter((t) => t.length >= 3);
+      for (const tok of sigTokens) {
+        const tokMatches = squadMembers.filter((m) => tokenizeName(m.name).includes(tok));
+        if (tokMatches.length === 1) {
+          matched = tokMatches[0];
+          break;
+        }
+      }
+    }
+
+    // 4. Unique prefix match (>= 4 chars)
+    if (!matched) {
+      const longTokens = pTokens.filter((t) => t.length >= 4);
+      for (const tok of longTokens) {
+        const prefixMatches = squadMembers.filter((m) =>
+          tokenizeName(m.name).some((mt) => mt.length >= 4 && (mt.startsWith(tok) || tok.startsWith(mt)))
+        );
+        if (prefixMatches.length === 1) {
+          matched = prefixMatches[0];
+          break;
+        }
+      }
     }
 
     return {

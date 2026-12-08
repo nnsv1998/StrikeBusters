@@ -494,15 +494,17 @@ router.post('/parse-cricheroes', async (req, res) => {
       }
       resolvedUrl = fetched.finalUrl || resolvedUrl;
       if (fetched.blocked) {
+        parsed = parseCricHeroesHtml('', resolvedUrl);
         urlWarning =
-          'CricHeroes blocked automated link reading for this match—paste the scorecard text below to extract all players instantly.';
+          'CricHeroes blocked cloud server link reading (Cloudflare). Open the scorecard on your phone/browser, select & copy the Batting/Bowling scorecard text, and paste it below to extract & auto-match all players.';
       } else if (fetched.status < 200 || fetched.status >= 300) {
-        urlWarning = `CricHeroes returned HTTP ${fetched.status}. You can paste the scorecard text below instead.`;
+        parsed = parseCricHeroesHtml('', resolvedUrl);
+        urlWarning = `CricHeroes returned HTTP ${fetched.status}. You can paste the copied scorecard text below instead.`;
       } else {
         parsed = parseCricHeroesHtml(fetched.html, resolvedUrl);
         if (parsed.players.length === 0) {
           urlWarning =
-            'Loaded match details from the link, but CricHeroes loads player tables dynamically—if players are missing, paste the scorecard text below.';
+            'Loaded match header from the link, but CricHeroes loads player tables in the browser—copy & paste the scorecard text below to import all player stats.';
         }
       }
     } catch (err) {
