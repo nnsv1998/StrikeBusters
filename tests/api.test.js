@@ -11,6 +11,7 @@ import {
   parseCricHeroesHtml,
   parseScorecardText,
 } from '../server/cricheroes.js';
+import { getPersonalizedCoachPlan } from '../src/lib/cricketCoach.js';
 
 let server;
 let baseUrl;
@@ -148,6 +149,41 @@ test('parseCricHeroesHtml and parseScorecardText extract match and player stats'
     { id: 'u3', name: 'Gopi Rao' },
   ]);
   assert.equal(ambiguousSquadMatch[0].matched_user_id, null);
+
+  // OCR artifact cleanup (pipe separators, c./b. dots, 4.O overs, dash bowling)
+  const ocrText = `
+    Batting
+    Ravi Verma | c. Kiran b. Arjun | 38 | 24 | 4 | 1 | 158.33
+    Bowling
+    Kiran Nair 4.O-0-26-2
+  `;
+  const ocrParsed = parseScorecardText(ocrText);
+  assert.equal(ocrParsed.players.length, 2);
+  assert.equal(ocrParsed.players[0].runs, 38);
+  assert.equal(ocrParsed.players[1].overs_bowled, '4.0');
+  assert.equal(ocrParsed.players[1].wickets, 2);
+});
+
+test('getPersonalizedCoachPlan tailors skills and exercises by role and bowling style', () => {
+  const legSpinAllRounder = getPersonalizedCoachPlan({
+    playerRole: 'Batting All-rounder',
+    battingStyle: 'Right-hand bat',
+    bowlingStyle: 'Right-arm leg-spin',
+    myStats: { matches: 2, wides: 4, no_balls: 1, catches_dropped: 0, misfields: 0, balls_faced: 30, strike_rate: 135 },
+  });
+  assert.ok(legSpinAllRounder.headline.includes('Leg-Spin'));
+  assert.ok(legSpinAllRounder.skills.some((s) => s.title.includes('Googly')));
+  assert.ok(legSpinAllRounder.skills.some((s) => s.title.includes('Extras Control')));
+  assert.ok(legSpinAllRounder.dailyExercises.length >= 5);
+
+  const fastBowler = getPersonalizedCoachPlan({
+    playerRole: 'Bowler',
+    battingStyle: 'Left-hand bat',
+    bowlingStyle: 'Left-arm fast',
+  });
+  assert.ok(fastBowler.headline.includes('Fast Bowling'));
+  assert.ok(fastBowler.skills.some((s) => s.title.includes('Yorker')));
+  assert.ok(fastBowler.dailyExercises.some((e) => e.name.includes('Rotator Cuff')));
 });
 
 test('convertPlaceholders transforms SQLite ? to Postgres $1..$n safely', () => {

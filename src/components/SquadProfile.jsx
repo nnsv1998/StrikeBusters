@@ -16,6 +16,12 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { initials } from '../lib/format.js';
+import {
+  ROLE_OPTIONS,
+  BATTING_STYLE_OPTIONS,
+  BOWLING_STYLE_OPTIONS,
+} from '../lib/cricketCoach.js';
+import CoachPlanCard from './CoachPlanCard.jsx';
 
 const DIRECT_APK_URL =
   'https://github.com/nnsv1998/StrikeBusters/releases/latest/download/StrikeBusters.apk';
@@ -24,6 +30,7 @@ export default function SquadProfile({
   user,
   team,
   members,
+  stats = null,
   pendingResets = [],
   onlineUserIds,
   onRefreshAll,
@@ -63,6 +70,7 @@ export default function SquadProfile({
   const isLead = ['captain', 'admin'].includes(user.role);
   const isCaptain = user.role === 'captain';
   const resetMap = new Map((pendingResets || []).map((r) => [r.user_id, r.status]));
+  const myStats = stats?.leaderboard?.find((p) => p.user_id === user.id) || null;
 
   function copyInviteCode() {
     if (!team?.invite_code) return;
@@ -294,8 +302,9 @@ export default function SquadProfile({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Squad Directory */}
-        <div className="lg:col-span-2 rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 space-y-3">
+        {/* Squad Directory + Coach Plan */}
+        <div className="lg:col-span-2 space-y-5">
+        <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-semibold text-white">
               Squad Members ({members.length}) &middot;{' '}
@@ -453,6 +462,14 @@ export default function SquadProfile({
           </div>
         </div>
 
+        <CoachPlanCard
+          playerRole={playerRole}
+          battingStyle={battingStyle}
+          bowlingStyle={bowlingStyle}
+          myStats={myStats}
+        />
+        </div>
+
         {/* My Profile & Club Settings */}
         <div className="space-y-4">
           <form
@@ -483,10 +500,14 @@ export default function SquadProfile({
                   onChange={(e) => setPlayerRole(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-sm text-white"
                 >
-                  <option>Batsman</option>
-                  <option>Bowler</option>
-                  <option>All-rounder</option>
-                  <option>Wicketkeeper</option>
+                  {ROLE_OPTIONS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                  {!ROLE_OPTIONS.includes(playerRole) && (
+                    <option value={playerRole}>{playerRole}</option>
+                  )}
                 </select>
               </div>
               <div>
@@ -503,21 +524,37 @@ export default function SquadProfile({
             </div>
             <div>
               <label className="block text-xs text-slate-400 mb-1">Batting Style</label>
-              <input
-                type="text"
+              <select
                 value={battingStyle}
                 onChange={(e) => setBattingStyle(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
-              />
+              >
+                {BATTING_STYLE_OPTIONS.map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+                {battingStyle && !BATTING_STYLE_OPTIONS.includes(battingStyle) && (
+                  <option value={battingStyle}>{battingStyle}</option>
+                )}
+              </select>
             </div>
             <div>
               <label className="block text-xs text-slate-400 mb-1">Bowling Style</label>
-              <input
-                type="text"
+              <select
                 value={bowlingStyle}
                 onChange={(e) => setBowlingStyle(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white"
-              />
+              >
+                {BOWLING_STYLE_OPTIONS.map((bw) => (
+                  <option key={bw} value={bw}>
+                    {bw}
+                  </option>
+                ))}
+                {bowlingStyle && !BOWLING_STYLE_OPTIONS.includes(bowlingStyle) && (
+                  <option value={bowlingStyle}>{bowlingStyle}</option>
+                )}
+              </select>
             </div>
             <div>
               <label className="block text-xs text-slate-400 mb-1">UPI ID (for splits)</label>

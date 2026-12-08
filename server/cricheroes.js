@@ -428,9 +428,9 @@ function cleanExtractedPlayerName(raw) {
   const hasStar = s.includes('*') || /\bnot\s*out\b/i.test(s);
   // Strip role markers like (c), (wk), (vc)
   s = s.replace(/\((?:c|wk|vc|captain|sub)\)/gi, ' ');
-  // Cut dismissal description if present (e.g. "c Kiran b Ravi", "b Ravi", "lbw b Ravi", "not out", "run out")
+  // Cut dismissal description if present (e.g. "c Kiran b Ravi", "c. Kiran b. Ravi", "b Ravi", "lbw b Ravi", "not out", "run out")
   const dismissalIdx = s.search(
-    /\s+(?:not\s*out|c\s*&\s*b\s+|c\s+|b\s+|lbw\b|st\s+|run\s*out\b|hit\s*wicket\b|retired\b)/i
+    /\s+(?:not\s*out|c\.?\s*&\s*b\.?\s+|c\.?\s+|b\.?\s+|lbw\.?\b|st\.?\s+|run\s*out\b|hit\s*wicket\b|retired\b)/i
   );
   if (dismissalIdx > 0) {
     s = s.slice(0, dismissalIdx);
@@ -451,7 +451,13 @@ function isNoiseScorecardLine(line) {
 export function parseScorecardText(rawText) {
   const lines = String(rawText || '')
     .split(/\r?\n/)
-    .map((l) => l.replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim())
+    .map((l) =>
+      l
+        .replace(/[\t|•·—–]+/g, ' ')
+        .replace(/\b(\d+)\.O\b/g, '$1.0')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
     .filter(Boolean);
 
   const playerMap = new Map();
@@ -564,6 +570,45 @@ export function parseScorecardText(rawText) {
           fours: Number(fours),
           sixes: Number(sixes),
           not_out: cleaned.notOut,
+        });
+      }
+      continue;
+    }
+
+    // Dash-separated bowling figure: "Vikram Rao 4.0-0-24-2" or "4-0-24-2"
+    const bowlDash = line.match(
+      /^(.+?)\s+(\d+(?:\.[0-5])?)-(\d{1,2})-(\d{1,3})-(\d{1,2})\b/
+    );
+    if (bowlDash && /[A-Za-z]{2,}/.test(bowlDash[1])) {
+      flushPendingNums();
+      pendingPlayer = null;
+      const [, prefix, overs, maidens, runsConceded, wickets] = bowlDash;
+      const cleaned = cleanExtractedPlayerName(prefix);
+      if (cleaned.name.length >= 2) {
+        mergePlayerStat(playerMap, cleaned.name, {
+          overs_bowled: normalizeOvers(overs),
+          maidens: Number(maidens),
+          runs_conceded: Number(runsConceded),
+          wickets: Number(wickets),
+        });
+      }
+      continue;
+    }
+
+    // Slash bowling summary: "Vikram Rao 3/22 (4.0)"
+    const bowlSlash = line.match(
+      /^(.+?)\s+(\d{1,2})\/(\d{1,3})\s*\((\d+(?:\.[0-5])?)\)/
+    );
+    if (bowlSlash && /[A-Za-z]{2,}/.test(bowlSlash[1])) {
+      flushPendingNums();
+      pendingPlayer = null;
+      const [, prefix, wickets, runsConceded, overs] = bowlSlash;
+      const cleaned = cleanExtractedPlayerName(prefix);
+      if (cleaned.name.length >= 2) {
+        mergePlayerStat(playerMap, cleaned.name, {
+          overs_bowled: normalizeOvers(overs),
+          runs_conceded: Number(runsConceded),
+          wickets: Number(wickets),
         });
       }
       continue;

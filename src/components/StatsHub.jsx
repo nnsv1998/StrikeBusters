@@ -13,9 +13,11 @@ import {
   Link2,
   Sparkles,
   ExternalLink,
+  Camera,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api.js';
 import { formatShortDate } from '../lib/format.js';
+import { extractTextFromScorecardPhotos } from '../lib/scorecardOcr.js';
 
 export default function StatsHub({ user, members, stats, onRefresh }) {
   const [subTab, setSubTab] = useState('leaderboard'); // 'leaderboard' | 'matches'
@@ -29,6 +31,8 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
   const [chLoading, setChLoading] = useState(false);
   const [chWarning, setChWarning] = useState('');
   const [chPreview, setChPreview] = useState(null);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const [ocrBusy, setOcrBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -258,6 +262,38 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
       setError(err.message);
     } finally {
       setChLoading(false);
+    }
+  }
+
+  async function handleScorecardPhotos(e) {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setError('');
+    setChWarning('');
+    setOcrBusy(true);
+    setOcrProgress(5);
+    try {
+      const ocrText = await extractTextFromScorecardPhotos(files, (pct) => setOcrProgress(pct));
+      const combined = chText.trim() ? `${chText.trim()}\n\n${ocrText}` : ocrText;
+      setChText(combined);
+      if (combined.trim()) {
+        setChLoading(true);
+        const res = await apiRequest('/api/stats/parse-cricheroes', {
+          method: 'POST',
+          body: { url: chUrl, raw_text: combined },
+        });
+        setChWarning(res.warning || '');
+        setChPreview(res);
+      } else {
+        setError('Could not read clear scorecard text from this photo. Try a closer/clearer screenshot.');
+      }
+    } catch (err) {
+      setError(err.message || 'Could not scan photo.');
+    } finally {
+      setOcrBusy(false);
+      setChLoading(false);
+      setOcrProgress(0);
+      e.target.value = '';
     }
   }
 
@@ -1289,6 +1325,40 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
             )}
 
             <form onSubmit={handleExtractCricHeroes} className="space-y-3">
+              <div className="rounded-xl bg-slate-950 border border-dashed border-sky-500/40 p-3 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-sky-300 flex items-center gap-1.5">
+                      <Camera className="w-4 h-4" />
+                      Upload Scorecard Photo / Screenshot (Fastest!)
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Pick 1 or more screenshots of Batting &amp; Bowling scorecards — auto-scans numbers &amp; matches names.
+                    </p>
+                  </div>
+                  <label className="shrink-0 inline-flex items-center justify-center gap-1.5 bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-semibold px-3 py-2 rounded-xl cursor-pointer">
+                    <Camera className="w-3.5 h-3.5" />
+                    {ocrBusy ? `Scanning ${ocrProgress}%` : 'Choose Photo(s)'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={ocrBusy}
+                      onChange={handleScorecardPhotos}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+                {ocrBusy && (
+                  <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-sky-400 transition-all duration-200"
+                      style={{ width: `${ocrProgress}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block text-xs text-slate-300 mb-1">
                   CricHeroes Match / Scorecard Link (or shared WhatsApp message)

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Trophy, Users, ShieldCheck, ArrowRight, KeyRound, Sparkles, Server } from 'lucide-react';
 import CricketLegendsStrip from './CricketLegendsStrip.jsx';
+import { ROLE_OPTIONS, BOWLING_STYLE_OPTIONS } from '../lib/cricketCoach.js';
 import {
   apiRequest,
   getServerUrl,
@@ -29,6 +30,7 @@ export default function AuthScreen({ onAuthenticated }) {
   const [teamName, setTeamName] = useState('');
   const [homeGround, setHomeGround] = useState('');
   const [playerRole, setPlayerRole] = useState('All-rounder');
+  const [bowlingStyle, setBowlingStyle] = useState('Right-arm medium-fast');
   const [upiId, setUpiId] = useState('');
 
   async function handleSubmit(e) {
@@ -73,6 +75,7 @@ export default function AuthScreen({ onAuthenticated }) {
             email,
             password,
             player_role: playerRole,
+            bowling_style: bowlingStyle,
             upi_id: upiId,
           },
           token: '',
@@ -394,21 +397,40 @@ export default function AuthScreen({ onAuthenticated }) {
             </div>
 
             {mode === 'join' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Playing Role
-                  </label>
-                  <select
-                    value={playerRole}
-                    onChange={(e) => setPlayerRole(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
-                  >
-                    <option>Batsman</option>
-                    <option>Bowler</option>
-                    <option>All-rounder</option>
-                    <option>Wicketkeeper</option>
-                  </select>
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Playing Role
+                    </label>
+                    <select
+                      value={playerRole}
+                      onChange={(e) => setPlayerRole(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                    >
+                      {ROLE_OPTIONS.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-300 mb-1">
+                      Bowling Specialty
+                    </label>
+                    <select
+                      value={bowlingStyle}
+                      onChange={(e) => setBowlingStyle(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                    >
+                      {BOWLING_STYLE_OPTIONS.map((bw) => (
+                        <option key={bw} value={bw}>
+                          {bw}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-300 mb-1">

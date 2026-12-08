@@ -543,6 +543,7 @@ export default function App() {
               user={user}
               team={team}
               members={members}
+              stats={stats}
               pendingResets={pendingResets}
               onlineUserIds={onlineUserIds}
               onRefreshAll={() => fetchAllData(token)}

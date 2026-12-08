@@ -11,8 +11,10 @@ import {
   Pin,
   Compass,
   Activity,
+  Sparkles,
 } from 'lucide-react';
 import { formatINR, formatSignedINR, formatDateTime, timeAgo } from '../lib/format.js';
+import { getPersonalizedCoachPlan } from '../lib/cricketCoach.js';
 
 export default function Dashboard({
   user,
@@ -57,6 +59,12 @@ export default function Dashboard({
   const topBowler = [...(stats?.leaderboard || [])].sort((a, b) => b.wickets - a.wickets)[0];
   const latestMatch = stats?.matches?.[0];
   const pinnedMessages = (messages || []).filter((m) => m.is_pinned).slice(0, 3);
+  const coachPlan = getPersonalizedCoachPlan({
+    playerRole: user.player_role,
+    battingStyle: user.batting_style,
+    bowlingStyle: user.bowling_style,
+    myStats,
+  });
 
   function copyInvite() {
     if (!team?.invite_code) return;
@@ -462,6 +470,51 @@ export default function Dashboard({
               ))
             )}
           </div>
+        </div>
+      </section>
+      {/* Personal Cricket Coach Preview */}
+      <section className="rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="font-semibold text-sm text-white flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-emerald-400" />
+              Your Personal Coach Plan ({coachPlan.headline})
+            </h3>
+            <p className="text-xs text-slate-400">
+              Skills to learn &amp; daily exercises based on your role and bowling style.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('squad')}
+            className="self-start sm:self-auto text-xs font-semibold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer"
+          >
+            Full Routine &amp; Checklist <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {coachPlan.skills[0] && (
+            <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                Top Skill · {coachPlan.skills[0].tag}
+              </div>
+              <div className="text-xs font-semibold text-white mt-0.5">
+                {coachPlan.skills[0].title}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">{coachPlan.skills[0].detail}</p>
+            </div>
+          )}
+          {coachPlan.dailyExercises[0] && (
+            <div className="rounded-xl bg-slate-950/75 border border-slate-800 p-3">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                Daily Drill · {coachPlan.dailyExercises[0].schedule}
+              </div>
+              <div className="text-xs font-semibold text-white mt-0.5">
+                {coachPlan.dailyExercises[0].name}
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">{coachPlan.dailyExercises[0].detail}</p>
+            </div>
+          )}
         </div>
       </section>
     </div>
