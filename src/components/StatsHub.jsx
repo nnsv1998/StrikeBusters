@@ -305,11 +305,17 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
     }));
   }
 
-  function applyCricHeroesToMatchModal() {
-    if (!chPreview) return;
-    const m = chPreview.match || {};
+  function updatePreviewMatchField(field, value) {
+    setChPreview((prev) => ({
+      ...prev,
+      match: { ...(prev?.match || {}), [field]: value },
+    }));
+  }
+
+  function buildMergedPreviewData() {
+    const m = chPreview?.match || {};
     const matchedMap = new Map();
-    for (const ep of chPreview.extracted_players || []) {
+    for (const ep of chPreview?.extracted_players || []) {
       if (ep.matched_user_id) {
         const prev = matchedMap.get(ep.matched_user_id);
         if (!prev) {
@@ -338,10 +344,48 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
       }
     }
 
-    const unmatchedNotes = (chPreview.extracted_players || [])
+    const unmatchedNotes = (chPreview?.extracted_players || [])
       .filter((ep) => !ep.matched_user_id)
       .map((ep) => `${ep.player_name}: ${ep.runs}(${ep.balls_faced}), ${ep.wickets}/${ep.runs_conceded}`)
       .join(' | ');
+
+    const combinedNotes = [m.notes, unmatchedNotes ? `Other players: ${unmatchedNotes}` : '']
+      .filter(Boolean)
+      .join(' — ');
+
+    const rows = members.map((mem) => {
+      const ep = matchedMap.get(mem.id);
+      return {
+        user_id: mem.id,
+        name: mem.name,
+        included: Boolean(ep) || matchedMap.size === 0,
+        runs: ep ? ep.runs || '' : '',
+        balls_faced: ep ? ep.balls_faced || '' : '',
+        fours: ep ? ep.fours || '' : '',
+        sixes: ep ? ep.sixes || '' : '',
+        not_out: ep ? Boolean(ep.not_out) : false,
+        batting_chances: '',
+        batting_chances_notes: '',
+        overs_bowled: ep && ep.overs_bowled && ep.overs_bowled !== '0.0' ? ep.overs_bowled : '',
+        runs_conceded: ep ? ep.runs_conceded || '' : '',
+        wickets: ep ? ep.wickets || '' : '',
+        wides: ep ? ep.wides || '' : '',
+        no_balls: ep ? ep.no_balls || '' : '',
+        catches: ep ? ep.catches || '' : '',
+        run_outs: ep ? ep.run_outs || '' : '',
+        stumpings: ep ? ep.stumpings || '' : '',
+        misfields: '',
+        catches_dropped: '',
+        stump_misses: '',
+      };
+    });
+
+    return { m, matchedMap, combinedNotes, rows };
+  }
+
+  function applyCricHeroesToMatchModal() {
+    if (!chPreview) return;
+    const { m, combinedNotes, rows } = buildMergedPreviewData();
 
     setEditingMatchId(null);
     setOpponent(m.opponent || '');
@@ -353,39 +397,69 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
     setResult(m.result || 'won');
     setMargin(m.margin || '');
     setPotmUserId('');
-    setNotes([m.notes, unmatchedNotes ? `Other players: ${unmatchedNotes}` : ''].filter(Boolean).join(' — '));
-
-    setPlayerRows(
-      members.map((mem) => {
-        const ep = matchedMap.get(mem.id);
-        return {
-          user_id: mem.id,
-          name: mem.name,
-          included: Boolean(ep) || matchedMap.size === 0,
-          runs: ep ? ep.runs || '' : '',
-          balls_faced: ep ? ep.balls_faced || '' : '',
-          fours: ep ? ep.fours || '' : '',
-          sixes: ep ? ep.sixes || '' : '',
-          not_out: ep ? Boolean(ep.not_out) : false,
-          batting_chances: '',
-          batting_chances_notes: '',
-          overs_bowled: ep && ep.overs_bowled && ep.overs_bowled !== '0.0' ? ep.overs_bowled : '',
-          runs_conceded: ep ? ep.runs_conceded || '' : '',
-          wickets: ep ? ep.wickets || '' : '',
-          wides: ep ? ep.wides || '' : '',
-          no_balls: ep ? ep.no_balls || '' : '',
-          catches: ep ? ep.catches || '' : '',
-          run_outs: ep ? ep.run_outs || '' : '',
-          stumpings: ep ? ep.stumpings || '' : '',
-          misfields: '',
-          catches_dropped: '',
-          stump_misses: '',
-        };
-      })
-    );
+    setNotes(combinedNotes);
+    setPlayerRows(rows);
 
     setShowImportModal(false);
     setShowMatchModal(true);
+  }
+
+  async function handleSaveCricHeroesDirect() {
+    if (!chPreview) return;
+    setError('');
+    const { m, matchedMap, combinedNotes, rows } = buildMergedPreviewData();
+    const opp = String(m.opponent || '').trim();
+    const grd = String(m.ground || '').trim() || 'Match Ground';
+    if (!opp) {
+      setError('Please enter Opponent name before saving.');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const playerStatsPayload = rows
+        .filter((r) => matchedMap.has(r.user_id))
+        .map((r) => ({
+          user_id: r.user_id,
+          runs: Number(r.runs) || 0,
+          balls_faced: Number(r.balls_faced) || 0,
+          fours: Number(r.fours) || 0,
+          sixes: Number(r.sixes) || 0,
+          not_out: Boolean(r.not_out),
+          overs_bowled: r.overs_bowled || '0.0',
+          runs_conceded: Number(r.runs_conceded) || 0,
+          wickets: Number(r.wickets) || 0,
+          wides: Number(r.wides) || 0,
+          no_balls: Number(r.no_balls) || 0,
+          catches: Number(r.catches) || 0,
+          run_outs: Number(r.run_outs) || 0,
+          stumpings: Number(r.stumpings) || 0,
+        }));
+
+      await apiRequest('/api/stats/matches', {
+        method: 'POST',
+        body: {
+          opponent: opp,
+          ground: grd,
+          match_date: m.match_date || new Date().toISOString().slice(0, 10),
+          format: m.format || 'T20',
+          team_score: m.team_score || '',
+          opponent_score: m.opponent_score || '',
+          result: m.result || 'won',
+          margin: m.margin || '',
+          notes: combinedNotes,
+          player_stats: playerStatsPayload,
+        },
+      });
+      setShowImportModal(false);
+      setChPreview(null);
+      setChText('');
+      await onRefresh();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -1323,113 +1397,159 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
               </div>
             )}
 
-            <form onSubmit={handleExtractCricHeroes} className="space-y-3">
-              <div className="rounded-xl bg-slate-950 border border-dashed border-sky-500/40 p-3 space-y-2">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-semibold text-sky-300 flex items-center gap-1.5">
-                      <FileText className="w-4 h-4" />
-                      Upload CricHeroes Scorecard PDF (Recommended!)
+            {!chPreview ? (
+              <form onSubmit={handleExtractCricHeroes} className="space-y-3">
+                <div className="rounded-xl bg-slate-950 border border-dashed border-sky-500/40 p-3 space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-sky-300 flex items-center gap-1.5">
+                        <FileText className="w-4 h-4" />
+                        Upload CricHeroes Scorecard PDF (Recommended!)
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Download the scorecard PDF from CricHeroes &amp; upload it here — extracts exact stats &amp; matches squad names.
+                      </p>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      Download the scorecard PDF from CricHeroes &amp; upload it here — extracts exact stats &amp; matches squad names.
-                    </p>
+                    <label className="shrink-0 inline-flex items-center justify-center gap-1.5 bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-semibold px-3 py-2 rounded-xl cursor-pointer">
+                      <FileText className="w-3.5 h-3.5" />
+                      {pdfBusy ? `Reading PDF ${pdfProgress}%` : 'Choose PDF'}
+                      <input
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        disabled={pdfBusy}
+                        onChange={handleScorecardPdf}
+                        className="hidden"
+                      />
+                    </label>
                   </div>
-                  <label className="shrink-0 inline-flex items-center justify-center gap-1.5 bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-semibold px-3 py-2 rounded-xl cursor-pointer">
-                    <FileText className="w-3.5 h-3.5" />
-                    {pdfBusy ? `Reading PDF ${pdfProgress}%` : 'Choose PDF'}
-                    <input
-                      type="file"
-                      accept=".pdf,application/pdf"
-                      disabled={pdfBusy}
-                      onChange={handleScorecardPdf}
-                      className="hidden"
-                    />
-                  </label>
+                  {pdfBusy && (
+                    <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-sky-400 transition-all duration-200"
+                        style={{ width: `${pdfProgress}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
-                {pdfBusy && (
-                  <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full bg-sky-400 transition-all duration-200"
-                      style={{ width: `${pdfProgress}%` }}
-                    />
+
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    CricHeroes Match / Scorecard Link (or shared WhatsApp message)
+                  </label>
+                  <input
+                    type="text"
+                    value={chUrl}
+                    onChange={(e) => setChUrl(e.target.value)}
+                    placeholder="https://chshare.link/... or https://cricheroes.in/scorecard/..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-300 mb-1">
+                    Or Paste Scorecard Text (Recommended if CricHeroes hides player tables behind login)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={chText}
+                    onChange={(e) => setChText(e.target.value)}
+                    placeholder={
+                      'Paste copied batting & bowling scorecard from CricHeroes app/web, e.g.:\nGopi guduru  c Ravi b Kiran  45  28  5  2  160.71\nRohit Nair* 71 (46) 8 3\nVikram Rao 4.0 0 30 3'
+                    }
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={chLoading || (!chUrl.trim() && !chText.trim())}
+                  className="w-full bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold py-2.5 rounded-xl text-sm cursor-pointer"
+                >
+                  {chLoading ? 'Extracting Scorecard...' : 'Next: Extract Match & Players'}
+                </button>
+              </form>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-emerald-300">
+                    Step 2 of 2: Verify Extracted Match &amp; Squad Mapping
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setChPreview(null);
+                      setError('');
+                    }}
+                    className="text-xs text-sky-400 hover:text-sky-300 cursor-pointer"
+                  >
+                    &larr; Back / Upload Another
+                  </button>
+                </div>
+
+                <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-0.5">Opponent</label>
+                      <input
+                        type="text"
+                        value={chPreview.match?.opponent || ''}
+                        onChange={(e) => updatePreviewMatchField('opponent', e.target.value)}
+                        placeholder="Opponent Team"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-slate-400 mb-0.5">Ground</label>
+                      <input
+                        type="text"
+                        value={chPreview.match?.ground || ''}
+                        onChange={(e) => updatePreviewMatchField('ground', e.target.value)}
+                        placeholder="Ground Name"
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                      />
+                    </div>
                   </div>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-300 mb-1">
-                  CricHeroes Match / Scorecard Link (or shared WhatsApp message)
-                </label>
-                <input
-                  type="text"
-                  value={chUrl}
-                  onChange={(e) => setChUrl(e.target.value)}
-                  placeholder="https://chshare.link/... or https://cricheroes.in/scorecard/..."
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-300 mb-1">
-                  Or Paste Scorecard Text (Recommended if CricHeroes hides player tables behind login)
-                </label>
-                <textarea
-                  rows={4}
-                  value={chText}
-                  onChange={(e) => setChText(e.target.value)}
-                  placeholder={
-                    'Paste copied batting & bowling scorecard from CricHeroes app/web, e.g.:\nGopi guduru  c Ravi b Kiran  45  28  5  2  160.71\nRohit Nair* 71 (46) 8 3\nVikram Rao 4.0 0 30 3'
-                  }
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={chLoading || (!chUrl.trim() && !chText.trim())}
-                className="w-full bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold py-2.5 rounded-xl text-sm cursor-pointer"
-              >
-                {chLoading ? 'Extracting Scorecard...' : 'Extract Match & Players'}
-              </button>
-            </form>
-
-            {chPreview && (
-              <div className="space-y-3 pt-3 border-t border-slate-800">
-                <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs space-y-1">
-                  <div className="font-semibold text-white">
-                    vs {chPreview.match?.opponent || '(Opponent)'} &middot;{' '}
-                    {chPreview.match?.ground || 'Ground TBD'}
-                  </div>
-                  <div className="text-slate-400">
-                    Scores: {chPreview.match?.team_score || '-'} vs{' '}
-                    {chPreview.match?.opponent_score || '-'}
-                    {chPreview.match?.margin ? ` · ${chPreview.match.margin}` : ''}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400 pt-1">
+                    <span>
+                      Scores: <strong className="text-white">{chPreview.match?.team_score || '-'}</strong> vs{' '}
+                      <strong className="text-white">{chPreview.match?.opponent_score || '-'}</strong>
+                    </span>
+                    <span className="uppercase font-semibold text-emerald-300">
+                      {chPreview.match?.result || 'won'}
+                      {chPreview.match?.margin ? ` · ${chPreview.match.margin}` : ''}
+                    </span>
                   </div>
                 </div>
 
                 {chPreview.extracted_players?.length > 0 ? (
-                  <div className="space-y-2 max-h-56 overflow-y-auto">
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                     <div className="text-xs font-semibold text-slate-300">
-                      Extracted Players ({chPreview.extracted_players.length}) — Map to Squad:
+                      Extracted Players ({chPreview.extracted_players.length}) — Matched to Squad:
                     </div>
                     {chPreview.extracted_players.map((ep, idx) => (
                       <div
                         key={ep.player_name + idx}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs"
+                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-950 border rounded-xl p-2.5 text-xs ${
+                          ep.matched_user_id ? 'border-emerald-500/35' : 'border-slate-800'
+                        }`}
                       >
                         <div>
                           <div className="font-semibold text-white">{ep.player_name}</div>
                           <div className="text-[11px] text-slate-400">
                             Bat: {ep.runs}
-                            {ep.not_out ? '*' : ''} ({ep.balls_faced}) &middot; Bowl:{' '}
+                            {ep.not_out ? '*' : ''} ({ep.balls_faced}), {ep.fours}x4, {ep.sixes}x6 &middot; Bowl:{' '}
                             {ep.overs_bowled} ov, {ep.wickets}/{ep.runs_conceded}
+                            {ep.wides || ep.no_balls ? ` (wd ${ep.wides || 0}, nb ${ep.no_balls || 0})` : ''}
                           </div>
                         </div>
                         <select
                           value={ep.matched_user_id || ''}
                           onChange={(e) => updatePreviewMapping(idx, e.target.value)}
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-emerald-300"
+                          className={`bg-slate-900 border rounded-lg px-2.5 py-1.5 text-xs ${
+                            ep.matched_user_id
+                              ? 'border-emerald-500/40 text-emerald-300'
+                              : 'border-slate-700 text-slate-400'
+                          }`}
                         >
                           <option value="">-- Skip / Notes Only --</option>
                           {members.map((m) => (
@@ -1443,18 +1563,27 @@ export default function StatsHub({ user, members, stats, onRefresh }) {
                   </div>
                 ) : (
                   <p className="text-xs text-slate-400">
-                    No player rows detected from the link alone—you can still open the Scorecard Editor
-                    with the match header or paste the scorecard text above.
+                    No player rows detected—tap Back to paste scorecard text, or continue to the Scorecard Editor to enter manually.
                   </p>
                 )}
 
-                <button
-                  type="button"
-                  onClick={applyCricHeroesToMatchModal}
-                  className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-sm cursor-pointer"
-                >
-                  Open in Match Scorecard Editor &amp; Review
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={applyCricHeroesToMatchModal}
+                    className="w-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-semibold py-2.5 rounded-xl text-xs sm:text-sm cursor-pointer"
+                  >
+                    Next: Edit Full Scorecard
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleSaveCricHeroesDirect}
+                    className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-semibold py-2.5 rounded-xl text-xs sm:text-sm cursor-pointer"
+                  >
+                    {busy ? 'Saving Match...' : 'Save Match & Career Stats'}
+                  </button>
+                </div>
               </div>
             )}
           </div>
